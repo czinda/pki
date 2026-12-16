@@ -636,7 +636,10 @@ class NSSDatabase:
         elif logger.isEnabledFor(logging.INFO):
             cmd.append('--verbose')
 
-        result = self.run(cmd, stdout=subprocess.PIPE, check=True, text=True)
+        # run as NSS database owner so the command can access
+        # per-user HSM tokens (e.g. Kryoptic)
+        result = self.run(cmd, stdout=subprocess.PIPE, check=True, text=True,
+                          runas=True)
 
         return json.loads(result.stdout)
 
@@ -2007,7 +2010,9 @@ class NSSDatabase:
 
             cmd.extend(['-n', fullname])
 
-            result = self.run(cmd, capture_output=True)
+            # run as NSS database owner so the command can access
+            # per-user HSM tokens (e.g. Kryoptic)
+            result = self.run(cmd, capture_output=True, runas=True)
 
             output = result.stdout.decode('ascii')
             error = result.stderr
@@ -2276,9 +2281,6 @@ class NSSDatabase:
             if include_chain:
                 cmd.extend(['--with-chain'])
 
-            if output_file:
-                cmd.extend(['--output-file', output_file])
-
             if output_format:
                 cmd.extend(['--format', output_format])
 
@@ -2295,7 +2297,18 @@ class NSSDatabase:
 
             cmd.append(fullname)
 
-            self.run(cmd, check=True)
+            # run as NSS database owner so the command can access
+            # per-user HSM tokens (e.g. Kryoptic), but write the output
+            # file as the current user to avoid file permission issues
+            result = self.run(
+                cmd,
+                stdout=subprocess.PIPE if output_file else None,
+                check=True,
+                runas=True)
+
+            if output_file:
+                with open(output_file, 'wb') as f:
+                    f.write(result.stdout)
 
         finally:
             shutil.rmtree(tmpdir)
@@ -2707,7 +2720,9 @@ class NSSDatabase:
 
         cmd.append(nickname)
 
-        result = self.run(cmd, stdout=subprocess.PIPE, check=True)
+        # run as NSS database owner so the command can access
+        # per-user HSM tokens (e.g. Kryoptic)
+        result = self.run(cmd, stdout=subprocess.PIPE, check=True, runas=True)
 
         return result.stdout.decode('utf-8')
 

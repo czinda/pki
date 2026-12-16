@@ -1,0 +1,164 @@
+:_mod-docs-content-type: PROCEDURE
+
+[id="configuring-kryoptic-hsm"]
+= Configuring Kryoptic as an HSM
+
+link:https://github.com/latchset/kryoptic[Kryoptic] is a PKCS #11 software token.
+PKI can use it in place of a hardware security module (HSM),
+for example to store system certificates and keys that use post-quantum algorithms (ML-DSA, ML-KEM).
+
+Once the token is configured as described below,
+PKI subsystems can be installed with the usual HSM procedures,
+for example xref:../ca/installing-ca-with-hsm.adoc[Installing a CA with HSM].
+
+== How Kryoptic finds its token
+
+Kryoptic stores its token in a database file described by a `token.conf` file.
+Kryoptic looks for the configuration in the following order:
+
+. the file named by the `KRYOPTIC_CONF` environment variable
+. `$XDG_CONFIG_HOME/kryoptic/token.conf`
+. `$HOME/.config/kryoptic/token.conf`
+
+Unlike SoftHSM, the default configuration is *per user*.
+The PKI server runs as `pkiuser` (home directory `/home/pkiuser`),
+so the token has to be configured for `pkiuser`.
+`pkispawn` and `pkidestroy` run the NSS commands that access the token as `pkiuser`.
+NSS commands that you run yourself against the token must also run as `pkiuser`
+(for example with `runuser -u pkiuser --`), and so must `pki-server` commands
+that read or write the token directly (for example PKCS #12 import and export) and `pki-healthcheck`.
+Otherwise Kryoptic will not find the token.
+Alternatively, see <<Using a shared configuration file>>.
+
+== Installing Kryoptic
+
+. Install Kryoptic and OpenSC:
++
+[literal]
+....
+$ dnf install -y kryoptic opensc
+....
++
+The package registers the module with p11-kit (`/usr/share/p11-kit/modules/kryoptic.module`),
+so NSS loads it automatically.
+Do not set `pki_hsm_libfile` or `pki_hsm_modulename` when installing PKI with Kryoptic,
+because doing so would register the same module a second time.
+
+== Creating the token
+
+. Create the Kryoptic configuration for `pkiuser`:
++
+[literal]
+....
+$ runuser -u pkiuser -- mkdir -p /home/pkiuser/.config/kryoptic
+$ cat << EOF | runuser -u pkiuser -- tee /home/pkiuser/.config/kryoptic/token.conf
+[[slots]]
+slot = 1
+dbtype = "sqlite"
+dbargs = "/home/pkiuser/.config/kryoptic/token.sql"
+objects_dedup = "TrustOnly"
+EOF
+....
++
+NOTE: Keep `objects_dedup = "TrustOnly"`. Without it Kryoptic creates multiple overlapping
+NSS trust objects for the same certificate, and NSS does not handle them correctly.
+
+. Initialize the token and its SO PIN:
++
+[literal]
+....
+$ runuser -u pkiuser -- pkcs11-tool \
+    --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+    --label HSM \
+    --so-pin Secret.HSM \
+    --init-token
+....
+
+. Initialize the user PIN:
++
+[literal]
+....
+$ runuser -u pkiuser -- pkcs11-tool \
+    --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+    --login \
+    --login-type so \
+    --so-pin Secret.HSM \
+    --pin Secret.HSM \
+    --init-pin
+....
+
+. Verify that NSS can see the token:
++
+[literal]
+....
+$ runuser -u pkiuser -- modutil -nocertdb -list
+....
++
+The output should include a slot with the token label `HSM`.
+
+== Installing a PKI subsystem on Kryoptic
+
+Specify the token in the `pkispawn` configuration.
+Use the token label for `pki_token_name` and the user PIN for `pki_token_password`:
+
+[literal]
+....
+[DEFAULT]
+pki_hsm_enable=True
+pki_token_name=HSM
+pki_token_password=Secret.HSM
+....
+
+Optionally, set the token for each system certificate explicitly, for example:
+
+[literal]
+....
+pki_ca_signing_token=HSM
+pki_ocsp_signing_token=HSM
+pki_audit_signing_token=HSM
+pki_subsystem_token=HSM
+pki_sslserver_token=HSM
+....
+
+== Verifying the system certificates
+
+List the certificates in the token as `pkiuser`:
+
+[literal]
+....
+$ runuser -u pkiuser -- pki \
+    -d /var/lib/pki/pki-tomcat/conf/alias \
+    -f /var/lib/pki/pki-tomcat/conf/password.conf \
+    --token HSM \
+    nss-cert-find
+....
+
+== Using a shared configuration file
+
+Instead of the per-user default, you can point Kryoptic at a configuration file with `KRYOPTIC_CONF`.
+The variable then has to be set everywhere the token is used:
+
+* for the PKI server, add it to `/etc/sysconfig/<instance>` (for example `/etc/sysconfig/pki-tomcat`)
+* for `pkispawn`, `pkidestroy`, `pki-server` and NSS tools, export it in the shell that runs them
+
+The token database file and its directory must be owned by `pkiuser`.
+
+== Known issues
+
+* Kryoptic does not allow NSS to change trust attributes after a certificate has been imported
+  (link:https://github.com/latchset/kryoptic/issues/450[kryoptic#450]).
+  `pkispawn` sets the trust attributes of the CA signing certificate and the audit signing certificates
+  when it imports them. Changing trust attributes later, for example with `certutil -M`, may fail.
+  Because of this, `pki-healthcheck` may report trust-related failures.
+
+* As with any HSM, keys on the token cannot be backed up to PKCS #12 files.
+  Do not set `pki_backup_keys` or `pki_backup_password`.
+
+== Removing the token
+
+After removing the PKI subsystems with `pkidestroy`, remove the Kryoptic token:
+
+[literal]
+....
+$ runuser -u pkiuser -- rm -rf /home/pkiuser/.config/kryoptic
+....
