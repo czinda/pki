@@ -93,7 +93,7 @@ jobs:
 
           # configure token
           docker exec ca runuser -u pkiuser -- \
-              mkdir -p /home/pkiuser/.config/kryoptic
+              mkdir -p -m 700 /home/pkiuser/.config/kryoptic
 
           docker exec -i ca runuser -u pkiuser -- \
               tee /home/pkiuser/.config/kryoptic/token.conf << EOF
@@ -282,7 +282,7 @@ jobs:
 
           # configure token
           docker exec kra runuser -u pkiuser -- \
-              mkdir -p /home/pkiuser/.config/kryoptic
+              mkdir -p -m 700 /home/pkiuser/.config/kryoptic
 
           docker exec -i kra runuser -u pkiuser -- \
               tee /home/pkiuser/.config/kryoptic/token.conf << EOF

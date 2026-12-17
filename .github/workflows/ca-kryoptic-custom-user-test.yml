@@ -112,7 +112,7 @@ jobs:
 
           # configure token
           docker exec pki runuser -u pkica -- \
-              mkdir -p /home/pkica/.config/kryoptic
+              mkdir -p -m 700 /home/pkica/.config/kryoptic
 
           docker exec -i pki runuser -u pkica -- \
               tee /home/pkica/.config/kryoptic/token.conf << EOF

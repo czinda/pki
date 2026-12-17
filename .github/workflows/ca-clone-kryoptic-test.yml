@@ -49,7 +49,7 @@ jobs:
 
           # p11-kit remote runs as root over SSH, so the token
           # is configured for root in the HSM container
-          docker exec hsm mkdir -p /root/.config/kryoptic
+          docker exec hsm mkdir -p -m 700 /root/.config/kryoptic
           docker exec -i hsm tee /root/.config/kryoptic/token.conf << EOF
           [[slots]]
           slot = 1

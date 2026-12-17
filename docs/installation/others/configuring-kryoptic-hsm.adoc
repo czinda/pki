@@ -56,7 +56,7 @@ because doing so would register the same module a second time.
 +
 [literal]
 ....
-$ runuser -u pkiuser -- mkdir -p /home/pkiuser/.config/kryoptic
+$ runuser -u pkiuser -- mkdir -p -m 700 /home/pkiuser/.config/kryoptic
 $ cat << EOF | runuser -u pkiuser -- tee /home/pkiuser/.config/kryoptic/token.conf
 [[slots]]
 slot = 1
@@ -65,6 +65,9 @@ dbargs = "/home/pkiuser/.config/kryoptic/token.sql"
 objects_dedup = "TrustOnly"
 EOF
 ....
++
+The directory is created with mode `0700` so that the token files are never readable
+by other users, not even before the permissions are tightened in a later step.
 +
 NOTE: Keep `objects_dedup = "TrustOnly"`. Without it Kryoptic creates multiple overlapping
 NSS trust objects for the same certificate, and NSS does not handle them correctly.
