@@ -18,6 +18,11 @@ jobs:
     needs: build
     uses: ./.github/workflows/ca-clone-hsm-test.yml
 
+  ca-clone-kryoptic-test:
+    name: CA clone with Kryoptic
+    needs: build
+    uses: ./.github/workflows/ca-clone-kryoptic-test.yml
+
   ca-clone-secure-ds-test:
     name: CA clone with secure DS
     needs: build
