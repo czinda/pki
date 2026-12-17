@@ -312,13 +312,24 @@ class NSSDatabase:
 
         logger.debug('Command: %s', ' '.join(cmd))
 
-        if runas and self.user is not None:
+        env = None
+
+        # only root can switch users with runuser, other users
+        # run the command as themselves
+        if runas and self.user is not None and os.geteuid() == 0:
 
             current_user = pwd.getpwuid(os.getuid()).pw_name
 
             # switch to NSS database owner if different from current user
             if current_user != self.user:
                 cmd = ['runuser', '-u', self.user, '--'] + cmd
+
+                # runuser keeps the caller's environment except HOME and a
+                # few others, so drop XDG_CONFIG_HOME to let per-user HSM
+                # tokens (e.g. Kryoptic) find the owner's configuration
+                if 'XDG_CONFIG_HOME' in os.environ:
+                    env = os.environ.copy()
+                    del env['XDG_CONFIG_HOME']
 
         if capture_output:
             stdout = subprocess.PIPE
@@ -334,7 +345,8 @@ class NSSDatabase:
             stdout=stdout,
             stderr=stderr,
             check=check,
-            universal_newlines=text)
+            universal_newlines=text,
+            env=env)
 
         return result
 
