@@ -120,6 +120,17 @@ jobs:
               --pin $(cat password.hsm) \
               --init-pin
 
+          # restrict token files to the PKI server user
+          docker exec pki runuser -u pkiuser -- \
+              chmod 700 /home/pkiuser/.config/kryoptic
+          docker exec pki runuser -u pkiuser -- \
+              find /home/pkiuser/.config/kryoptic -type f -exec chmod 600 {} +
+
+          # token files should be owned by pkiuser and not accessible by others
+          docker exec pki find /home/pkiuser/.config/kryoptic \
+              ! -user pkiuser -o -perm /077 | tee output
+          diff /dev/null output
+
           # check with OpenSC
           docker exec pki runuser -u pkiuser -- \
               pkcs11-tool \

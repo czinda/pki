@@ -28,6 +28,12 @@ NSS commands that you run yourself against the token must also run as `pkiuser`
 (for example with `runuser -u pkiuser --`), and so must `pki-server` commands
 that read or write the token directly (for example PKCS #12 import and export) and `pki-healthcheck`.
 Otherwise Kryoptic will not find the token.
+
+The user that owns the PKI instance should be the only user with access to the token.
+Create the token as that user and keep its files private to that user,
+so that other local users, including other PKI instances running as different users,
+cannot read the keys.
+If you install with a different `pki_user`, configure the token in that user's home directory instead.
 Alternatively, see <<Using a shared configuration file>>.
 
 == Installing Kryoptic
@@ -87,6 +93,23 @@ $ runuser -u pkiuser -- pkcs11-tool \
     --init-pin
 ....
 
+. Restrict the token files to `pkiuser`:
++
+[literal]
+....
+$ runuser -u pkiuser -- chmod 700 /home/pkiuser/.config/kryoptic
+$ runuser -u pkiuser -- find /home/pkiuser/.config/kryoptic -type f -exec chmod 600 {} +
+....
++
+The token database holds the private keys of the subsystem, so only the user that runs the
+PKI server should be able to read it. Verify that no file is owned by another user or is
+accessible by group or others (the command should print nothing):
++
+[literal]
+....
+$ find /home/pkiuser/.config/kryoptic ! -user pkiuser -o -perm /077
+....
+
 . Verify that NSS can see the token:
 +
 [literal]
@@ -141,7 +164,8 @@ The variable then has to be set everywhere the token is used:
 * for the PKI server, add it to `/etc/sysconfig/<instance>` (for example `/etc/sysconfig/pki-tomcat`)
 * for `pkispawn`, `pkidestroy`, `pki-server` and NSS tools, export it in the shell that runs them
 
-The token database file and its directory must be owned by `pkiuser`.
+The token database file and its directory must be owned by `pkiuser`,
+with mode `0600` for the files and `0700` for the directory.
 
 == Known issues
 
