@@ -55,6 +55,11 @@ jobs:
     needs: build
     uses: ./.github/workflows/ca-existing-hsm-test.yml
 
+  ca-existing-kryoptic-test:
+    name: CA with existing Kryoptic
+    needs: build
+    uses: ./.github/workflows/ca-existing-kryoptic-test.yml
+
   ca-existing-ds-test:
     name: CA with existing DS
     needs: build
