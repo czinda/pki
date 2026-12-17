@@ -98,6 +98,11 @@ jobs:
     needs: build
     uses: ./.github/workflows/kra-sskg-test.yml
 
+  kra-sskg-kryoptic-test:
+    name: KRA with SSKG on Kryoptic
+    needs: build
+    uses: ./.github/workflows/kra-sskg-kryoptic-test.yml
+
   kra-migration-test:
     name: KRA migration
     needs: build

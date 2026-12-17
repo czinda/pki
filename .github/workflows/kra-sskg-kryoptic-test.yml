@@ -1,0 +1,418 @@
+name: KRA with SSKG on Kryoptic
+# https://github.com/dogtagpki/pki/wiki/Server-Side-Key-Generation-for-EE
+
+# This test will perform the following operations:
+# - create Kryoptic token
+# - install CA and KRA with RSA system keys in the token
+# - configure KRA key generation and wrapping for a strict PKCS #11 token
+# - submit a caServerKeygen_UserCert request, which generates and
+#   archives a key in KRA and recovers it into a PKCS #12 file
+# - retrieve the archived key from KRA
+# - remove KRA, CA and the token
+#
+# Kryoptic grants a key only the attributes its template asks for, unlike
+# the NSS internal token, so this covers code that must ask for extractable
+# keys explicitly.
+
+on: workflow_call
+
+env:
+  DS_IMAGE: ${{ vars.DS_IMAGE || 'quay.io/389ds/dirsrv' }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    env:
+      SHARED: /tmp/workdir/pki
+    steps:
+      - name: Clone repository
+        uses: actions/checkout@v7
+
+      - name: Retrieve PKI images
+        uses: actions/cache@v5
+        with:
+          key: pki-images-${{ github.sha }}
+          path: pki-images.tar
+
+      - name: Load PKI images
+        run: docker load --input pki-images.tar
+
+      - name: Create network
+        run: docker network create example
+
+      - name: Set up DS container
+        run: |
+          tests/bin/ds-create.sh \
+              --image=${{ env.DS_IMAGE }} \
+              --hostname=ds.example.com \
+              --network=example \
+              --network-alias=ds.example.com \
+              --password=Secret.123 \
+              ds
+
+      - name: Set up PKI container
+        run: |
+          tests/bin/runner-init.sh \
+              --hostname=pki.example.com \
+              --network=example \
+              --network-alias=pki.example.com \
+              pki
+
+      - name: Install Kryoptic
+        run: |
+          # install OpenDNSSEC to ensure no conflicts
+          # https://github.com/dogtagpki/pki/issues/5045
+          docker exec pki dnf install -y kryoptic opensc opendnssec
+
+          docker exec pki rpm -ql kryoptic
+          docker exec pki cat /usr/share/p11-kit/modules/kryoptic.module
+
+          # check with OpenSC
+          # NOTE: the command fails if there's no token
+          docker exec pki pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --show-info || true
+
+          # check with OpenSC
+          # NOTE: the command fails if there's no token
+          docker exec pki pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --list-slots || true
+
+          # check with NSS
+          docker exec pki modutil -nocertdb -list
+
+      # https://github.com/dogtagpki/pki/wiki/Kryoptic
+      - name: Create Kryoptic token
+        run: |
+          # create password file for HSM
+          echo "Secret.HSM" > password.hsm
+
+          # configure token
+          docker exec pki runuser -u pkiuser -- \
+              mkdir -p /home/pkiuser/.config/kryoptic
+
+          docker exec -i pki runuser -u pkiuser -- \
+              tee /home/pkiuser/.config/kryoptic/token.conf << EOF
+          [[slots]]
+          slot = 1
+          dbtype = "sqlite"
+          dbargs = "/home/pkiuser/.config/kryoptic/token.sql"
+          objects_dedup = "TrustOnly"
+          EOF
+
+          # check with OpenSC
+          docker exec pki runuser -u pkiuser -- \
+              pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --list-slots
+
+          # initialize token and SO PIN
+          docker exec pki runuser -u pkiuser -- \
+              pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --label HSM \
+              --so-pin $(cat password.hsm) \
+              --init-token
+
+          # initialize user PIN
+          docker exec pki runuser -u pkiuser -- \
+              pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --login \
+              --login-type so \
+              --so-pin $(cat password.hsm) \
+              --pin $(cat password.hsm) \
+              --init-pin
+
+          # check with OpenSC
+          docker exec pki runuser -u pkiuser -- \
+              pkcs11-tool \
+              --module /usr/lib64/pkcs11/libkryoptic_pkcs11.so \
+              --list-slots
+
+          # check with NSS
+          docker exec pki runuser -u pkiuser -- \
+              modutil -nocertdb -list
+
+      - name: Install CA with HSM
+        run: |
+          docker exec pki pkispawn \
+              -f /usr/share/pki/server/examples/installation/ca.cfg \
+              -s CA \
+              -D pki_ds_url=ldap://ds.example.com:3389 \
+              -D pki_hsm_enable=True \
+              -D pki_token_name=HSM \
+              -D pki_token_password=Secret.HSM \
+              -D pki_server_database_password=Secret.123 \
+              -D pki_ca_signing_token=HSM \
+              -D pki_ocsp_signing_token=HSM \
+              -D pki_audit_signing_token=HSM \
+              -D pki_subsystem_token=HSM \
+              -D pki_sslserver_token=internal \
+              -D pki_admin_nickname=admin \
+              -v
+
+      - name: Install KRA with HSM
+        run: |
+          docker exec pki pkispawn \
+              -f /usr/share/pki/server/examples/installation/kra.cfg \
+              -s KRA \
+              -D pki_ds_url=ldap://ds.example.com:3389 \
+              -D pki_hsm_enable=True \
+              -D pki_token_name=HSM \
+              -D pki_token_password=Secret.HSM \
+              -D pki_server_database_password=Secret.123 \
+              -D pki_storage_token=HSM \
+              -D pki_transport_token=HSM \
+              -D pki_audit_signing_token=HSM \
+              -D pki_subsystem_token=HSM \
+              -D pki_sslserver_token=internal \
+              -D pki_admin_nickname=admin \
+              -v
+
+      - name: Configure KRA for a strict PKCS #11 token
+        run: |
+          # generated key pairs must be extractable so that the storage
+          # key can wrap them for archival
+          docker exec pki pki-server kra-config-set kra.keygen.temporaryPairs true
+          docker exec pki pki-server kra-config-set kra.keygen.sensitivePairs true
+          docker exec pki pki-server kra-config-set kra.keygen.extractablePairs true
+
+          # Kryoptic has no 3DES, which the legacy PKCS #12 path needs
+          docker exec pki pki-server kra-config-set kra.legacyPKCS12 false
+
+          # Kryoptic has CKM_AES_KEY_WRAP_KWP but not CKM_AES_KEY_WRAP_PAD
+          docker exec pki pki-server kra-config-set \
+              kra.storageUnit.wrapping.1.payloadWrapAlgorithm \
+              "AES KeyWrap/Wrapped"
+
+          docker exec pki pki-server kra-config-find | grep -E \
+              '^kra\.(keygen|legacyPKCS12|storageUnit\.wrapping\.1)' || true
+
+          docker exec pki pki-server kra-redeploy --wait
+
+      - name: Export transport cert
+        run: |
+          docker exec pki pki-server cert-export \
+              --cert-file $SHARED/kra_transport.crt \
+              kra_transport
+
+      - name: Install admin cert
+        run: |
+          docker exec pki pki-server cert-export \
+              --cert-file $SHARED/ca_signing.crt \
+              ca_signing
+
+          docker exec pki pki nss-cert-import \
+              --cert $SHARED/ca_signing.crt \
+              --trust CT,C,C \
+              ca_signing
+
+          docker exec pki pki nss-cert-import \
+              --cert $SHARED/kra_transport.crt \
+              kra_transport
+
+          docker exec pki pki pkcs12-import \
+              --pkcs12 /root/.dogtag/pki-tomcat/ca_admin_cert.p12 \
+              --password Secret.123
+
+          docker exec pki pki nss-cert-find
+
+          docker exec pki pki -n admin ca-user-show caadmin
+
+          docker exec pki pki -n admin kra-user-show kraadmin
+
+      - name: Create request template for caServerKeygen_UserCert
+        run: |
+          # get request template
+          docker exec pki curl \
+              -s \
+              -o - \
+              --cacert $SHARED/ca_signing.crt \
+              https://pki.example.com:8443/ca/v2/certrequests/profiles/caServerKeygen_UserCert \
+              | tee caServerKeygen_UserCert.json
+
+          # configure request to create 2048-bit RSA key
+          cat caServerKeygen_UserCert.json \
+              | jq '.Input[0].Attribute[1].Value|="RSA" | .Input[0].Attribute[2].Value|="2048"' \
+              | tee template.json
+
+      - name: Submit request with good password
+        run: |
+          # create request with good password for user test1
+          #
+          # by default the password must be at least 20 characters,
+          # contain at least 2 upper case letters, and contain at
+          # least 1 special character.
+          cat template.json \
+              | jq '.Input[0].Attribute[0].Value|="k342r09cmIJmklOLIJ,lwerkln234lik-[df"' \
+              | jq '.Input[1].Attribute[0].Value|="test1"' \
+              | tee request.json
+
+          # submit request
+          docker exec pki curl \
+              -s \
+              -o - \
+              --cacert $SHARED/ca_signing.crt \
+              --json @$SHARED/request.json \
+              https://pki.example.com:8443/ca/v2/certrequests \
+              | tee response.json
+
+          # request should be pending
+          jq -r '.entries[0].requestStatus' response.json > actual
+
+          cat > expected << EOF
+          pending
+          EOF
+
+          diff expected actual
+
+          # approve request
+          REQUEST_ID=$(jq -r '.entries[0].requestID' response.json)
+          docker exec pki pki \
+              -n admin \
+              ca-cert-request-approve \
+              --force \
+              $REQUEST_ID \
+              | tee output
+
+          # export cert
+          CERT_ID=$(sed -n 's/^\s*Certificate ID:\s*\(\S*\)$/\1/p' output)
+          docker exec pki pki ca-cert-export \
+              --output-file $SHARED/test1.crt \
+              $CERT_ID
+          echo "Cert ID: $CERT_ID"
+          echo $CERT_ID > test1.cert_id
+
+      - name: Find generated key
+        run: |
+          # find generated key by owner
+          docker exec pki pki \
+              -n admin \
+              kra-key-find \
+              --owner UID=test1 \
+              | tee output
+
+          KEY_ID=$(sed -n 's/^\s*Key ID:\s*\(\S*\)$/\1/p' output)
+          echo "Key ID: $KEY_ID"
+          echo $KEY_ID > test1.key_id
+
+      - name: Retrieve generated key
+        run: |
+          KEY_ID=$(cat test1.key_id)
+          echo "Key ID: $KEY_ID"
+
+          # export cert into Base64-encoded format
+          BASE64_CERT=$(openssl x509 -in test1.crt -outform DER | base64 --wrap=0)
+          echo "Cert: $BASE64_CERT"
+
+          # create retrieval request with key ID, cert, and passphrase
+          cat > request.json <<EOF
+          {
+            "ClassName" : "com.netscape.certsrv.key.KeyRecoveryRequest",
+            "Attributes" : {
+              "Attribute" : [ {
+                "name" : "keyId",
+                "value" : "$KEY_ID"
+              }, {
+                "name" : "certificate",
+                "value" : "$BASE64_CERT"
+              }, {
+                "name" : "passphrase",
+                "value" : "Secret.123"
+              } ]
+            }
+          }
+          EOF
+
+          # retrieve cert and key into PKCS #12 file
+          docker exec pki pki \
+              -n admin \
+              kra-key-retrieve \
+              --input $SHARED/request.json \
+              --transport kra_transport \
+              --output-data test1.p12
+
+          docker exec pki pki pkcs12-cert-find \
+              --pkcs12 test1.p12 \
+              --password Secret.123
+
+          docker exec pki pki pkcs12-key-find \
+              --pkcs12 test1.p12 \
+              --password Secret.123
+
+      - name: Import retrieved key
+        run: |
+          # import PKCS #12 file into NSS database with the passphrase
+          docker exec pki pki \
+              -d nssdb \
+              pkcs12-import \
+              --pkcs12 test1.p12 \
+              --password Secret.123
+
+          # remove retrieved cert from NSS database
+          docker exec pki pki \
+              -d nssdb \
+              nss-cert-del \
+              UID=test1
+
+          # import original cert into NSS database
+          docker exec pki pki \
+              -d nssdb \
+              nss-cert-import \
+              --cert $SHARED/test1.crt \
+              test1
+
+          # the original cert should match the retrieved key (trust flags must be u,u,u)
+          docker exec pki pki \
+              -d nssdb \
+              nss-cert-show \
+              test1 \
+              | tee output
+
+          cat > expected << EOF
+          u,u,u
+          EOF
+
+          sed -n 's/^\s*Trust Flags:\s*\(\S\+\)$/\1/p' output > actual
+
+          diff expected actual
+
+      - name: Remove KRA
+        run: docker exec pki pkidestroy -s KRA -v
+
+      - name: Remove CA
+        run: docker exec pki pkidestroy -s CA -v
+
+      - name: Remove Kryoptic token
+        run: |
+          docker exec pki runuser -u pkiuser -- \
+              rm -rf /home/pkiuser/.config/kryoptic
+
+      - name: Check for PKI core dumps
+        if: failure()
+        run: |
+          docker exec pki ls -l
+          docker exec pki find / -path /proc -prune -o -name "hs_err_pid*.log" -exec cat {} \;
+
+      - name: Check PKI server systemd journal
+        if: always()
+        run: |
+          docker exec pki journalctl -x --no-pager -u pki-tomcatd@pki-tomcat.service
+
+      - name: Check PKI server access log
+        if: always()
+        run: |
+          docker exec pki find /var/log/pki/pki-tomcat -name "localhost_access_log.*" -exec cat {} \;
+
+      - name: Check CA debug log
+        if: always()
+        run: |
+          docker exec pki find /var/lib/pki/pki-tomcat/logs/ca -name "debug.*" -exec cat {} \;
+
+      - name: Check KRA debug log
+        if: always()
+        run: |
+          docker exec pki find /var/lib/pki/pki-tomcat/logs/kra -name "debug.*" -exec cat {} \;
