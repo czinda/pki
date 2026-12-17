@@ -1292,11 +1292,16 @@ public class StorageKeyUnit extends EncryptionUnit {
                 usages[0] = SymmetricKey.Usage.WRAP;
                 usages[1] = SymmetricKey.Usage.UNWRAP;
 
+                // The session key is wrapped by the storage key in step
+                // (3), so it must be extractable. Strict PKCS #11 tokens
+                // generate unextractable keys unless asked.
                 sk = CryptoUtil.generateKey(
                         token,
                         params.getSkKeyGenAlgorithm(),
                         params.getSkLength(),
                         usages,
+                        true,
+                        null,
                         true);
 
                 // (3) wrap session key with storage public key
@@ -1504,9 +1509,12 @@ public class StorageKeyUnit extends EncryptionUnit {
         }
 
         // (2) unwrap the user private key (same for both RSA/EC and ML-KEM)
+        // A temporary key is recovered only to be wrapped out again (into
+        // a PKCS #12 or for a token), so it must be extractable.
         return CryptoUtil.unwrap(
                 token,
                 pubKey,
+                temporary,
                 temporary,
                 sk,
                 pri,

@@ -1770,7 +1770,30 @@ public class CryptoUtil {
             boolean temporary,
             Boolean sensitive) throws Exception {
 
+        return generateKey(token, alg, keySize, usages, temporary, sensitive, null);
+    }
+
+    /**
+     * Generate a symmetric key.
+     *
+     * @param extractable whether the key may be wrapped out of the token,
+     *        or null to leave the choice to the token. Strict PKCS #11
+     *        tokens generate unextractable keys unless asked.
+     */
+    public static SymmetricKey generateKey(
+            CryptoToken token,
+            KeyGenAlgorithm alg,
+            int keySize,
+            SymmetricKey.Usage[] usages,
+            boolean temporary,
+            Boolean sensitive,
+            Boolean extractable) throws Exception {
+
         KeyGenerator kg = token.getKeyGenerator(alg);
+
+        if (extractable != null) {
+            kg.extractableKeys(extractable);
+        }
 
         if (usages != null) {
             kg.setKeyUsages(usages);
@@ -3014,6 +3037,20 @@ public class CryptoUtil {
     public static PrivateKey unwrap(CryptoToken token, PublicKey pubKey, boolean temporary,
             SymmetricKey wrappingKey, byte[] wrappedData, KeyWrapAlgorithm wrapAlgorithm, IVParameterSpec wrapIV)
             throws Exception {
+        return unwrap(token, pubKey, temporary, false, wrappingKey, wrappedData, wrapAlgorithm, wrapIV);
+    }
+
+    /**
+     * Unwrap a private key.
+     *
+     * @param extractable for a temporary key, whether it may be wrapped
+     *        out of the token again. Strict PKCS #11 tokens unwrap keys
+     *        as unextractable unless asked.
+     */
+    public static PrivateKey unwrap(CryptoToken token, PublicKey pubKey, boolean temporary,
+            boolean extractable,
+            SymmetricKey wrappingKey, byte[] wrappedData, KeyWrapAlgorithm wrapAlgorithm, IVParameterSpec wrapIV)
+            throws Exception {
         KeyWrapper wrapper = token.getKeyWrapper(wrapAlgorithm);
         wrapper.initUnwrap(wrappingKey, wrapIV);
 
@@ -3034,7 +3071,7 @@ public class CryptoUtil {
         PrivateKey pk = null;
         if (temporary) {
             pk = wrapper.unwrapTemporaryPrivate(wrappedData,
-                    keyType, pubKey);
+                    keyType, pubKey, extractable);
         } else {
             pk = wrapper.unwrapPrivate(wrappedData,
                     keyType, pubKey);
