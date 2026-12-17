@@ -33,7 +33,7 @@ The user that owns the PKI instance should be the only user with access to the t
 Create the token as that user and keep its files private to that user,
 so that other local users, including other PKI instances running as different users,
 cannot read the keys.
-If you install with a different `pki_user`, configure the token in that user's home directory instead.
+If you install with a different `pki_user`, see <<Using a different instance owner>>.
 Alternatively, see <<Using a shared configuration file>>.
 
 == Installing Kryoptic
@@ -155,6 +155,62 @@ $ runuser -u pkiuser -- pki \
     --token HSM \
     nss-cert-find
 ....
+
+== Using a different instance owner
+
+The PKI instance does not have to run as `pkiuser`.
+Any user can own the instance and its Kryoptic token, as long as the same user does both.
+This also lets you run several instances on one host, each with its own token
+that the other instances cannot read.
+
+The examples below use `pkica`. Replace it with the user and group you want.
+
+. Create the user and group before you create the token.
+The user needs its own home directory, because Kryoptic keeps the token configuration there:
++
+[literal]
+....
+$ groupadd pkica
+$ useradd -m -g pkica -s /sbin/nologin pkica
+....
++
+NOTE: Do not let `pkispawn` create the user.
+`pkispawn` creates missing users with `/usr/share/pki` as the home directory,
+which is shared and not writable, so Kryoptic cannot keep a token there.
+
+. If Tomcat on the host runs the server through `/usr/libexec/tomcat/tomcat-run.sh`,
+add the user to the `tomcat` group, so that the server can be restarted:
++
+[literal]
+....
+$ usermod -a -G tomcat pkica
+....
+
+. Follow <<Creating the token>>, replacing `pkiuser` with `pkica`
+in every `runuser` command and in every path (`/home/pkica/.config/kryoptic`),
+including `dbargs` in `token.conf` and the ownership check.
+
+. Add the user and group to the `pkispawn` command:
++
+[literal]
+....
+$ pkispawn \
+    -f ca.cfg \
+    -s CA \
+    -D pki_user=pkica \
+    -D pki_group=pkica \
+    -D pki_hsm_enable=True \
+    -D pki_token_name=HSM \
+    -D pki_token_password=Secret.HSM \
+    ...
+....
++
+`pkispawn` configures the systemd service to run the server as `pkica`,
+and records the user in the instance registry.
+`pki-server` and `pkidestroy` read it from there and run their NSS commands as `pkica`.
+
+. Run your own NSS commands against the token as the same user,
+for example `runuser -u pkica -- pki ... --token HSM nss-cert-find`.
 
 == Using a shared configuration file
 

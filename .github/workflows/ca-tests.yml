@@ -80,6 +80,11 @@ jobs:
     needs: build
     uses: ./.github/workflows/ca-kryoptic-test.yml
 
+  ca-kryoptic-custom-user-test:
+    name: CA with Kryoptic and custom user
+    needs: build
+    uses: ./.github/workflows/ca-kryoptic-custom-user-test.yml
+
   ca-softhsm-test:
     name: CA with SoftHSM
     needs: build
