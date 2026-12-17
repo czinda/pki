@@ -5428,11 +5428,22 @@ class PKIDeployer:
         tmpdir = tempfile.mkdtemp()
         nssdb = self.instance.open_nssdb()
         try:
-            nickname = self.mdict['pki_ocsp_signing_nickname']
-            logger.info('Loading OCSP signing PKCS #7: %s', nickname)
+            cert_config = subsystem.get_system_cert_config('signing')
+            nickname = cert_config['nickname']
+            token = pki.nssdb.normalize_token(cert_config['token'])
+
+            # Use the full name for certs in HSM. Some HSMs (e.g. SoftHSM)
+            # also expose their certs through the internal token so the
+            # nickname alone works, but others (e.g. Kryoptic) do not.
+            if pki.nssdb.internal_token(token):
+                full_name = nickname
+            else:
+                full_name = token + ':' + nickname
+
+            logger.info('Loading OCSP signing PKCS #7: %s', full_name)
 
             # get OCSP signing PKCS #7
-            ocsp_signing_pkcs7 = nssdb.export_pkcs7(nickname)
+            ocsp_signing_pkcs7 = nssdb.export_pkcs7(full_name, token=token)
             logger.debug('OCSP signing PKCS #7:\n%s', ocsp_signing_pkcs7)
 
             # get cert chain from OCSP signing PKCS #7
