@@ -158,8 +158,10 @@ jobs:
 
       - name: Check system certs in internal token
         run: |
-          # CA should create 5 certs in internal token
-          echo "5" > expected
+          # CA should create 1 cert (sslserver) in internal token
+          # NOTE: unlike SoftHSM, certs in Kryoptic token are not
+          # listed in internal token
+          echo "1" > expected
           docker exec pki runuser -u pkiuser -- \
               pki \
               -d /var/lib/pki/pki-tomcat/conf/alias \
@@ -198,35 +200,14 @@ jobs:
 
       - name: Check system certs in internal token
         run: |
-          # OCSP should create 2 additional certs in internal token
-          echo "7" > expected
+          # OCSP should not create additional certs in internal token
+          # since sslserver and subsystem certs are shared with CA
+          echo "1" > expected
           docker exec pki runuser -u pkiuser -- \
               pki \
               -d /var/lib/pki/pki-tomcat/conf/alias \
               nss-cert-find | tee output
           grep "Serial Number:" output | wc -l > actual
-          diff expected actual
-
-      - name: Check ocsp_signing cert in internal token
-        run: |
-          echo ",," > expected
-          docker exec pki runuser -u pkiuser -- \
-              pki \
-              -d /var/lib/pki/pki-tomcat/conf/alias \
-              nss-cert-show \
-              ocsp_signing | tee output
-          sed -n 's/\s*Trust Flags:\s*\(\S\+\)\s*$/\1/p' output > actual
-          diff expected actual
-
-      - name: Check ocsp_audit_signing cert in internal token
-        run: |
-          echo ",,P" > expected
-          docker exec pki runuser -u pkiuser -- \
-              pki \
-              -d /var/lib/pki/pki-tomcat/conf/alias \
-              nss-cert-show \
-              ocsp_audit_signing | tee output
-          sed -n 's/\s*Trust Flags:\s*\(\S\+\)\s*$/\1/p' output > actual
           diff expected actual
 
       - name: Check system certs in HSM
