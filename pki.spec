@@ -9,21 +9,22 @@ Name:             pki
 %undefine         product_version
 %global           theme dogtag
 
-Summary:          %{product_name} Package
+
+Summary:          %{product_name} %{?product_version:%{product_version}}%{!?product_version:Package}
 URL:              https://www.dogtagpki.org
 # The entire source code is GPLv2 except for 'pki-tps' which is LGPLv2
 License:          GPL-2.0-only AND LGPL-2.0-only
 
 # Upstream version number:
-%global           major_version 11
-%global           minor_version 10
+%global           major_version 12
+%global           minor_version 0
 %global           update_version 0
 
 # Development phase:
 # - development (unsupported): alpha<n> where n >= 1
 # - stabilization (supported): beta<n> where n >= 1
 # - GA/update (supported): <none>
-##global           phase
+%global           phase alpha1
 
 %undefine         timestamp
 %undefine         commit_id
@@ -136,8 +137,8 @@ ExcludeArch: i686
 # Use bundled runtime dependencies unless --with runtime_deps is specified.
 %bcond_with runtime_deps
 
-# Build with Maven unless --without maven is specified.
-%bcond_without maven
+# Build with XMvn unless --without xmvn is specified.
+%bcond_without xmvn
 
 # Execute unit tests unless --without test is specified.
 %bcond_without test
@@ -159,8 +160,27 @@ ExcludeArch: i686
 %bcond_without tests
 %bcond_without debug
 
+# Build API v1 unless --without apiv1 is specified.
+%bcond_without apiv1
+
 # Don't build console unless --with console is specified.
 %bcond_with console
+
+# Build the optional ACME DNS adapter only with approved dnsjava build inputs.
+%bcond_with acme_dnsjava
+%global dnsjava_version 3.7.1
+%global dnsjava_upstream_version 3.7.1
+%if %{with acme_dnsjava}
+# Keep the supplied runtime JAR byte-identical for artifact provenance checks.
+# BRP repacking changes its checksum, so restore only ACME's private copy
+# after normal processing. Other JARs retain normal distribution processing.
+%global __os_install_post %{__os_install_post}\
+    install -pm 0644 "%{_builddir}/%{buildsubdir}/base/acme/lib/dnsjava-%{dnsjava_version}.jar" "%{buildroot}%{_datadir}/pki/acme/webapps/acme/WEB-INF/lib/dnsjava.jar"\
+%{nil}
+%endif
+%if %{with acme_dnsjava} && ! %{with acme}
+%{error:acme_dnsjava requires the acme package}
+%endif
 
 %if ! %{with debug}
 %define debug_package %{nil}
@@ -228,7 +248,7 @@ BuildRequires:    xmvn-tools
 %endif
 BuildRequires:    javapackages-tools
 
-%if %{without runtime_deps}
+%if %{without runtime_deps} || (%{with acme_dnsjava} && %{with xmvn})
 BuildRequires:    xmlstarlet
 %endif
 
@@ -239,7 +259,7 @@ BuildRequires:    tomcat-lib >= 1:10.1.36
 BuildRequires:    tomcat-jakartaee-migration
 %endif
 
-BuildRequires:    %{vendor_id}-jss >= 5.10.0
+BuildRequires:    %{vendor_id}-jss >= 6.0
 
 BuildRequires:    mvn(xml-apis:xml-apis)
 BuildRequires:    mvn(xml-resolver:xml-resolver)
@@ -267,9 +287,10 @@ BuildRequires:    mvn(com.fasterxml.jackson.core:jackson-annotations)
 BuildRequires:    mvn(com.fasterxml.jackson.core:jackson-core)
 BuildRequires:    mvn(com.fasterxml.jackson.core:jackson-databind)
 BuildRequires:    mvn(com.fasterxml.jackson.module:jackson-module-jaxb-annotations)
+
+%if %{with apiv1}
 BuildRequires:    mvn(com.fasterxml.jackson.jaxrs:jackson-jaxrs-base)
 BuildRequires:    mvn(com.fasterxml.jackson.jaxrs:jackson-jaxrs-json-provider)
-
 BuildRequires:    mvn(org.jboss.spec.javax.ws.rs:jboss-jaxrs-api_2.0_spec)
 BuildRequires:    mvn(org.jboss.logging:jboss-logging)
 
@@ -277,6 +298,7 @@ BuildRequires:    mvn(org.jboss.resteasy:resteasy-jaxrs)
 BuildRequires:    mvn(org.jboss.resteasy:resteasy-client)
 BuildRequires:    mvn(org.jboss.resteasy:resteasy-jackson2-provider)
 BuildRequires:    mvn(org.jboss.resteasy:resteasy-servlet-initializer)
+%endif
 
 %endif
 
@@ -296,8 +318,8 @@ BuildRequires:    mvn(org.apache.tomcat:tomcat-util-scan) >= 10.0.36
 
 %endif
 
-BuildRequires:    %{vendor_id}-jss >= 5.10.0
-BuildRequires:    %{vendor_id}-jss-tomcat >= 5.10.0
+BuildRequires:    %{vendor_id}-jss >= 6.0
+BuildRequires:    %{vendor_id}-jss-tomcat >= 6.0
 BuildRequires:    %{vendor_id}-ldapjdk >= 5.7.0
 
 # Python build dependencies
@@ -360,7 +382,7 @@ to manage enterprise Public Key Infrastructure deployments.
 %package -n       %{product_id}
 ################################################################################
 
-Summary:          %{product_name} Package
+Summary:          %{product_name} %{?product_version:%{product_version}}%{!?product_version:Package}
 %endif
 
 Obsoletes:        pki-symkey < %{version}
@@ -600,15 +622,17 @@ Requires:         mvn(jakarta.xml.bind:jakarta.xml.bind-api)
 Requires:         mvn(com.fasterxml.jackson.core:jackson-annotations)
 Requires:         mvn(com.fasterxml.jackson.core:jackson-core)
 Requires:         mvn(com.fasterxml.jackson.core:jackson-databind)
+
+%if %{with apiv1}
 Requires:         mvn(com.fasterxml.jackson.jaxrs:jackson-jaxrs-base)
 Requires:         mvn(com.fasterxml.jackson.jaxrs:jackson-jaxrs-json-provider)
-
 Requires:         mvn(org.jboss.spec.javax.ws.rs:jboss-jaxrs-api_2.0_spec)
 Requires:         mvn(org.jboss.logging:jboss-logging)
 
 Requires:         mvn(org.jboss.resteasy:resteasy-jaxrs)
 Requires:         mvn(org.jboss.resteasy:resteasy-client)
 Requires:         mvn(org.jboss.resteasy:resteasy-jackson2-provider)
+%endif
 %else
 Provides:         bundled(apache-commons-cli)
 Provides:         bundled(apache-commons-codec)
@@ -631,9 +655,10 @@ Provides:         bundled(jackson-annotations)
 Provides:         bundled(jackson-core)
 Provides:         bundled(jackson-databind)
 Provides:         bundled(jackson-modules-base)
+
+%if %{with apiv1}
 Provides:         bundled(jackson-jaxrs-providers)
 Provides:         bundled(jackson-jaxrs-json-provider)
-
 Provides:         bundled(jboss-jaxrs-2.0-api)
 Provides:         bundled(jboss-logging)
 
@@ -641,8 +666,9 @@ Provides:         bundled(resteasy-jaxrs)
 Provides:         bundled(resteasy-client)
 Provides:         bundled(resteasy-jackson2-provider)
 %endif
+%endif
 
-Requires:         %{vendor_id}-jss >= 5.10.0
+Requires:         %{vendor_id}-jss >= 6.0
 Requires:         %{vendor_id}-ldapjdk >= 5.7.0
 Requires:         %{product_id}-base = %{version}-%{release}
 
@@ -711,10 +737,12 @@ Requires:         python3-policycoreutils
 
 Requires:         selinux-policy-targeted >= 3.13.1-159
 
+%if %{with apiv1}
 %if %{with runtime_deps}
 Requires:         mvn(org.jboss.resteasy:resteasy-servlet-initializer)
 %else
 Provides:         bundled(resteasy-servlet-initializer)
+%endif
 %endif
 
 %if 0%{?fedora} && 0%{?fedora} < %{fedora_tomcat9_cutoff} || 0%{?rhel} && 0%{?rhel} < %{rhel_tomcat9_cutoff}
@@ -723,7 +751,7 @@ Requires:         tomcat >= 9.0
 Requires:         tomcat >= 1:10.1.36
 %endif
 
-Requires:         %{vendor_id}-jss-tomcat >= 5.10.0
+Requires:         %{vendor_id}-jss-tomcat >= 6.0
 
 Requires:         systemd
 Requires(post):   systemd-units
@@ -775,6 +803,10 @@ Obsoletes:        pki-acme < %{version}-%{release}
 Provides:         pki-acme = %{version}-%{release}
 
 Requires:         %{product_id}-server = %{version}-%{release}
+%if %{with acme_dnsjava}
+License:          GPL-2.0-only AND LGPL-2.0-only AND BSD-3-Clause
+Provides:         bundled(dnsjava) = %{dnsjava_upstream_version}
+%endif
 
 %description -n   %{product_id}-acme
 %{product_name} ACME responder is a service that provides an automatic certificate
@@ -1091,7 +1123,11 @@ BuildArch:        noarch
 Obsoletes:        pki-tests < %{version}-%{release}
 Provides:         pki-tests = %{version}-%{release}
 
+%if 0%{?fedora}
+# python3-flake8 is only available on Fedora
+# https://koji.fedoraproject.org/koji/packageinfo?packageID=17348
 Requires:         python3-flake8
+%endif
 
 %description -n   %{product_id}-tests
 This package provides test suite for %{product_name}.
@@ -1104,6 +1140,30 @@ This package provides test suite for %{product_name}.
 ################################################################################
 
 %autosetup -n pki-%{full_version} -p 1
+
+%if %{with acme_dnsjava}
+# Check the POM coordinates and version, and extract the embedded JAR license.
+# Verify input checksums before supplying the JAR/POM to this build.
+%{python3} - "%{dnsjava_version}" <<'PYTHON'
+from pathlib import Path
+import sys
+import xml.etree.ElementTree as ET
+from zipfile import ZipFile
+
+version = sys.argv[1]
+if tuple(int(part) for part in version.split('.redhat-')[0].split('.')) < (3, 7, 1):
+    raise SystemExit('The ACME adapter requires dnsjava 3.7.1 or newer')
+base = Path('base/acme/lib')
+pom = ET.parse(base / ('dnsjava-' + version + '.pom')).getroot()
+ns = {'m': 'http://maven.apache.org/POM/4.0.0'}
+identity = tuple(pom.findtext('m:' + field, namespaces=ns)
+                 for field in ('groupId', 'artifactId', 'version'))
+if identity != ('dnsjava', 'dnsjava', version):
+    raise SystemExit('Supplied dnsjava POM does not match the selected artifact')
+with ZipFile(base / ('dnsjava-' + version + '.jar')) as archive:
+    Path('dnsjava-LICENSE').write_bytes(archive.read('META-INF/LICENSE'))
+PYTHON
+%endif
 
 %if %{without runtime_deps}
 
@@ -1124,10 +1184,13 @@ then
     JAKARTA_ACTIVATION_API_VERSION=$(ls jakarta.activation-api-*.jar | sed 's/^jakarta\.activation-api-\(.*\)\.jar$/\1/')
     JAKARTA_ANNOTATION_API_VERSION=$(ls jakarta.annotation-api-*.jar | sed 's/^jakarta\.annotation-api-\(.*\)\.jar$/\1/')
     JAXB_API_VERSION=$(ls jakarta.xml.bind-api-*.jar | sed 's/^jakarta\.xml\.bind-api-\(.*\)\.jar$/\1/')
-    JACKSON_VERSION=$(ls jackson-annotations-*.jar | sed 's/^jackson-annotations-\(.*\)\.jar$/\1/')
+    JACKSON_ANNOTATIONS_VERSION=$(ls jackson-annotations-*.jar | sed 's/^jackson-annotations-\(.*\)\.jar$/\1/')
+    JACKSON_CORE_VERSION=$(ls jackson-core-*.jar | sed 's/^jackson-core-\(.*\)\.jar$/\1/')
+%if %{with apiv1}
     JAXRS_VERSION=$(ls jboss-jaxrs-api_2.0_spec-*.jar | sed 's/^jboss-jaxrs-api_2\.0_spec-\(.*\)\.jar$/\1/')
     JBOSS_LOGGING_VERSION=$(ls jboss-logging-*.jar| sed 's/^jboss-logging-\(.*\)\.jar$/\1/')
     RESTEASY_VERSION=$(ls resteasy-jaxrs-*.jar | sed 's/^resteasy-jaxrs-\(.*\)\.jar$/\1/')
+%endif
 
     popd
 
@@ -1148,10 +1211,13 @@ else
     JAKARTA_ACTIVATION_API_VERSION=$(rpm -q jakarta-activation | sed -n 's/^jakarta-activation-\([^-]*\)-.*$/\1/p')
     JAKARTA_ANNOTATION_API_VERSION=$(rpm -q jakarta-annotations | sed -n 's/^jakarta-annotations-\([^-]*\)-.*$/\1/p')
     JAXB_API_VERSION=$(rpm -q jaxb-api | sed -n 's/^jaxb-api-\([^-]*\)-.*$/\1/p')
-    JACKSON_VERSION=$(rpm -q jackson-annotations | sed -n 's/^jackson-annotations-\([^-]*\)-.*$/\1/p')
+    JACKSON_ANNOTATIONS_VERSION=$(rpm -q jackson-annotations | sed -n 's/^jackson-annotations-\([^-]*\)-.*$/\1/p')
+    JACKSON_CORE_VERSION=$(rpm -q jackson-core | sed -n 's/^jackson-core-\([^-]*\)-.*$/\1/p')
+%if %{with apiv1}
     JAXRS_VERSION=$(rpm -q jboss-jaxrs-2.0-api | sed -n 's/^jboss-jaxrs-2.0-api-\([^-]*\)-.*$/\1.Final/p')
     JBOSS_LOGGING_VERSION=$(rpm -q jboss-logging | sed -n 's/^jboss-logging-\([^-]*\)-.*$/\1.Final/p')
     RESTEASY_VERSION=$(rpm -q pki-resteasy-core | sed -n 's/^pki-resteasy-core-\([^-]*\)-.*$/\1.Final/p')
+%endif
 
     # import common libraries from RPMs
     cp /usr/share/java/commons-cli.jar commons-cli-$COMMONS_CLI_VERSION.jar
@@ -1175,21 +1241,24 @@ else
         cp /usr/share/java/jaxb-api/jakarta.xml.bind-api.jar jakarta.xml.bind-api-$JAXB_API_VERSION.jar
     fi
 
-    cp /usr/share/java/jackson-annotations.jar jackson-annotations-$JACKSON_VERSION.jar
-    cp /usr/share/java/jackson-core.jar jackson-core-$JACKSON_VERSION.jar
-    cp /usr/share/java/jackson-databind.jar jackson-databind-$JACKSON_VERSION.jar
-    cp /usr/share/java/jackson-jaxrs-providers/jackson-jaxrs-base.jar jackson-jaxrs-base-$JACKSON_VERSION.jar
-    cp /usr/share/java/jackson-jaxrs-providers/jackson-jaxrs-json-provider.jar jackson-jaxrs-json-provider-$JACKSON_VERSION.jar
-    cp /usr/share/java/jackson-modules/jackson-module-jaxb-annotations.jar jackson-module-jaxb-annotations-$JACKSON_VERSION.jar
+    cp /usr/share/java/jackson-annotations.jar jackson-annotations-$JACKSON_ANNOTATIONS_VERSION.jar
+    cp /usr/share/java/jackson-core.jar jackson-core-$JACKSON_CORE_VERSION.jar
+    cp /usr/share/java/jackson-databind.jar jackson-databind-$JACKSON_CORE_VERSION.jar
+    cp /usr/share/java/jackson-modules/jackson-module-jaxb-annotations.jar jackson-module-jaxb-annotations-$JACKSON_CORE_VERSION.jar
+%if %{with apiv1}
+    cp /usr/share/java/jackson-jaxrs-providers/jackson-jaxrs-base.jar jackson-jaxrs-base-$JACKSON_CORE_VERSION.jar
+    cp /usr/share/java/jackson-jaxrs-providers/jackson-jaxrs-json-provider.jar jackson-jaxrs-json-provider-$JACKSON_CORE_VERSION.jar
     cp /usr/share/java/jboss-jaxrs-2.0-api.jar jboss-jaxrs-api_2.0_spec-$JAXRS_VERSION.jar
     cp /usr/share/java/jboss-logging/jboss-logging.jar jboss-logging-$JBOSS_LOGGING_VERSION.jar
     cp /usr/share/java/resteasy/resteasy-jaxrs.jar resteasy-jaxrs-$RESTEASY_VERSION.jar
     cp /usr/share/java/resteasy/resteasy-client.jar resteasy-client-$RESTEASY_VERSION.jar
     cp /usr/share/java/resteasy/resteasy-jackson2-provider.jar resteasy-jackson2-provider-$RESTEASY_VERSION.jar
+%endif
 
     popd
 fi
 
+%if %{with apiv1}
 if [ ! -d base/server/lib ]
 then
     mkdir -p base/server/lib
@@ -1201,14 +1270,17 @@ then
     popd
 fi
 %endif
+%endif
 
 %if 0%{?fedora} >= %{fedora_tomcat9_cutoff} || 0%{?rhel} >= %{rhel_tomcat9_cutoff}
 
 # migrate PKI sources to Jakarta for Tomcat 10
+# Leave the supplied ACME dependency untouched to preserve its approved bytes.
 javax2jakarta \
     -logLevel=FINE \
     -profile=EE \
     -exclude=./base/tomcat-9.0 \
+    -exclude=./base/acme/lib \
     ./base \
     ./base
 
@@ -1253,6 +1325,55 @@ then
         jakarta.xml.bind-api-$JAXB_API_VERSION.jar \
         jakarta.xml.bind-api-$JAXB_API_VERSION.jar
 
+    # migrate com.fasterxml.jackson.annotation
+    jar tvf jackson-annotations-$JACKSON_ANNOTATIONS_VERSION.jar \
+        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
+        | sort \
+        | uniq
+
+    javax2jakarta \
+        -logLevel=FINE \
+        -profile=EE \
+        jackson-annotations-$JACKSON_ANNOTATIONS_VERSION.jar \
+        jackson-annotations-$JACKSON_ANNOTATIONS_VERSION.jar
+
+    # migrate com.fasterxml.jackson.core
+    jar tvf jackson-core-$JACKSON_CORE_VERSION.jar \
+        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
+        | sort \
+        | uniq
+
+    javax2jakarta \
+        -logLevel=FINE \
+        -profile=EE \
+        jackson-core-$JACKSON_CORE_VERSION.jar \
+        jackson-core-$JACKSON_CORE_VERSION.jar
+
+    # migrate com.fasterxml.jackson.databind
+    jar tvf jackson-databind-$JACKSON_CORE_VERSION.jar \
+        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
+        | sort \
+        | uniq
+
+    javax2jakarta \
+        -logLevel=FINE \
+        -profile=EE \
+        jackson-databind-$JACKSON_CORE_VERSION.jar \
+        jackson-databind-$JACKSON_CORE_VERSION.jar
+
+    # migrate com.fasterxml.jackson.module.jaxb
+    jar tvf jackson-module-jaxb-annotations-$JACKSON_CORE_VERSION.jar \
+        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
+        | sort \
+        | uniq
+
+    javax2jakarta \
+        -logLevel=FINE \
+        -profile=EE \
+        jackson-module-jaxb-annotations-$JACKSON_CORE_VERSION.jar \
+        jackson-module-jaxb-annotations-$JACKSON_CORE_VERSION.jar
+
+%if %{with apiv1}
     # migrate javax.ws.rs to jakarta.ws.rs
     # this also renames org.jboss.spec.javax.ws.r into org.jboss.spec.jakarta.ws.rs
     jar tvf jboss-jaxrs-api_2.0_spec-$JAXRS_VERSION.jar \
@@ -1266,56 +1387,8 @@ then
         jboss-jaxrs-api_2.0_spec-$JAXRS_VERSION.jar \
         jboss-jaxrs-api_2.0_spec-$JAXRS_VERSION.jar
 
-    # migrate com.fasterxml.jackson.annotation
-    jar tvf jackson-annotations-$JACKSON_VERSION.jar \
-        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
-        | sort \
-        | uniq
-
-    javax2jakarta \
-        -logLevel=FINE \
-        -profile=EE \
-        jackson-annotations-$JACKSON_VERSION.jar \
-        jackson-annotations-$JACKSON_VERSION.jar
-
-    # migrate com.fasterxml.jackson.core
-    jar tvf jackson-core-$JACKSON_VERSION.jar \
-        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
-        | sort \
-        | uniq
-
-    javax2jakarta \
-        -logLevel=FINE \
-        -profile=EE \
-        jackson-core-$JACKSON_VERSION.jar \
-        jackson-core-$JACKSON_VERSION.jar
-
-    # migrate com.fasterxml.jackson.databind
-    jar tvf jackson-databind-$JACKSON_VERSION.jar \
-        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
-        | sort \
-        | uniq
-
-    javax2jakarta \
-        -logLevel=FINE \
-        -profile=EE \
-        jackson-databind-$JACKSON_VERSION.jar \
-        jackson-databind-$JACKSON_VERSION.jar
-
-    # migrate com.fasterxml.jackson.module.jaxb
-    jar tvf jackson-module-jaxb-annotations-$JACKSON_VERSION.jar \
-        | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
-        | sort \
-        | uniq
-
-    javax2jakarta \
-        -logLevel=FINE \
-        -profile=EE \
-        jackson-module-jaxb-annotations-$JACKSON_VERSION.jar \
-        jackson-module-jaxb-annotations-$JACKSON_VERSION.jar
-
     # migrate com.fasterxml.jackson.jaxrs
-    jar tvf jackson-jaxrs-base-$JACKSON_VERSION.jar \
+    jar tvf jackson-jaxrs-base-$JACKSON_CORE_VERSION.jar \
         | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
         | sort \
         | uniq
@@ -1323,11 +1396,11 @@ then
     javax2jakarta \
         -logLevel=FINE \
         -profile=EE \
-        jackson-jaxrs-base-$JACKSON_VERSION.jar \
-        jackson-jaxrs-base-$JACKSON_VERSION.jar
+        jackson-jaxrs-base-$JACKSON_CORE_VERSION.jar \
+        jackson-jaxrs-base-$JACKSON_CORE_VERSION.jar
 
     # migrate com.fasterxml.jackson.jaxrs.json
-    jar tvf jackson-jaxrs-json-provider-$JACKSON_VERSION.jar \
+    jar tvf jackson-jaxrs-json-provider-$JACKSON_CORE_VERSION.jar \
         | sed -n 's/.* \([^ ]\+\)\/[^\/]*\.class$/\1/p' \
         | sort \
         | uniq
@@ -1335,8 +1408,8 @@ then
     javax2jakarta \
         -logLevel=FINE \
         -profile=EE \
-        jackson-jaxrs-json-provider-$JACKSON_VERSION.jar \
-        jackson-jaxrs-json-provider-$JACKSON_VERSION.jar
+        jackson-jaxrs-json-provider-$JACKSON_CORE_VERSION.jar \
+        jackson-jaxrs-json-provider-$JACKSON_CORE_VERSION.jar
 
     # migrate org.jboss.resteasy.client.jaxrs
     jar tvf resteasy-client-$RESTEASY_VERSION.jar \
@@ -1373,10 +1446,12 @@ then
         -profile=EE \
         resteasy-jaxrs-$RESTEASY_VERSION.jar \
         resteasy-jaxrs-$RESTEASY_VERSION.jar
+%endif
 
     popd
 fi
 
+%if %{with apiv1}
 if [ -d base/server/lib ]
 then
     # migrate server libraries
@@ -1396,8 +1471,10 @@ then
 
     popd
 fi
+%endif
 
 %if %{without runtime_deps}
+%if %{with apiv1}
 if [ -d base/common/lib ]
 then
     # install migrated common libraries
@@ -1419,6 +1496,7 @@ fi
 %endif
 
 # fedora >= fedora_tomcat9_cutoff || rhel >= rhel_tomcat9_cutoff
+%endif
 %endif
 
 %if ! %{with base}
@@ -1483,7 +1561,7 @@ fi
 %pom_remove_plugin org.apache.maven.plugins:maven-deploy-plugin
 %pom_remove_plugin com.github.github:site-maven-plugin
 
-# specify Maven artifact locations
+# specify XMvn artifact locations
 %mvn_file org.dogtagpki.pki:pki-common            pki/pki-common
 %mvn_file org.dogtagpki.pki:pki-tools             pki/pki-tools
 %mvn_file org.dogtagpki.pki:pki-server            pki/pki-server
@@ -1502,13 +1580,16 @@ fi
 %mvn_file org.dogtagpki.pki:pki-tks               pki/pki-tks
 %mvn_file org.dogtagpki.pki:pki-tps               pki/pki-tps
 %mvn_file org.dogtagpki.pki:pki-acme              pki/pki-acme
+%if %{with acme_dnsjava}
+%mvn_file org.dogtagpki.pki:pki-acme-dnsjava      pki/pki-acme-dnsjava
+%endif
 %mvn_file org.dogtagpki.pki:pki-est               pki/pki-est
 
 %if %{with console}
 %mvn_file org.dogtagpki.pki:pki-console           pki/pki-console
 %endif
 
-# specify Maven artifact packages
+# specify XMvn artifact packages
 %mvn_package org.dogtagpki.pki:pki-common         pki-java
 %mvn_package org.dogtagpki.pki:pki-tools          pki-tools
 %mvn_package org.dogtagpki.pki:pki-server         pki-server
@@ -1527,11 +1608,25 @@ fi
 %mvn_package org.dogtagpki.pki:pki-ocsp           pki-ocsp
 %mvn_package org.dogtagpki.pki:pki-tks            pki-tks
 %mvn_package org.dogtagpki.pki:pki-tps            pki-tps
+# Shared test fixtures are reactor-only inputs, never product runtime artifacts.
+%if %{with acme_dnsjava}
+%mvn_package org.dogtagpki.pki:pki-acme:jar:tests __noinstall
+%endif
 %mvn_package org.dogtagpki.pki:pki-acme           pki-acme
+%if %{with acme_dnsjava}
+%mvn_package org.dogtagpki.pki:pki-acme-dnsjava   pki-acme
+%endif
 %mvn_package org.dogtagpki.pki:pki-est            pki-est
 
 %if %{with console}
 %mvn_package org.dogtagpki.pki:pki-console        pki-console
+%endif
+
+%if %{with acme_dnsjava}
+# Register a build-local input, without installing a separate Maven artifact.
+%mvn_artifact base/acme/lib/dnsjava-%{dnsjava_version}.pom base/acme/lib/dnsjava-%{dnsjava_version}.jar
+%mvn_config resolverSettings/metadataRepositories/repository "$PWD/.xmvn-reactor"
+%mvn_package dnsjava:dnsjava __noinstall
 %endif
 
 %if 0%{?fedora}
@@ -1555,12 +1650,12 @@ EOF
 
 export JAVA_HOME=%{java_home}
 
-%if %{with maven}
-# build Java binaries and run unit tests with Maven
+%if %{with xmvn}
+# build Java binaries and run unit tests with XMvn
 
-%mvn_build %{!?with_test:-f} -j
+%mvn_build %{!?with_test:-f} -j -- %{?with_acme_dnsjava:-Pacme-dnsjava -Ddnsjava.version=%{dnsjava_version}} -Dapi.v1=%{?with_apiv1:true}%{!?with_apiv1:false}
 
-# create links to Maven-built JAR files for CMake
+# create links to XMvn-built JAR files for CMake
 mkdir -p %{_vpath_builddir}/dist
 pushd %{_vpath_builddir}/dist
 
@@ -1604,6 +1699,9 @@ ln -sf ../../base/tps/target/pki-tps.jar
 
 %if %{with acme}
 ln -sf ../../base/acme/target/pki-acme.jar
+%if %{with acme_dnsjava}
+ln -sf ../../base/acme/caa-plugins/dnsjava/target/pki-acme-dnsjava.jar
+%endif
 %endif
 
 %if %{with est}
@@ -1616,7 +1714,7 @@ ln -sf ../../base/console/target/pki-console.jar
 
 popd
 
-# with maven
+# with xmvn
 %endif
 
 # Remove all symbol table and relocation information from the executable.
@@ -1660,22 +1758,24 @@ pkgs=base\
     --unit-dir=%{_unitdir} \
     --python=%{python3} \
     --python-dir=%{python3_sitelib} \
-    %{?with_maven:--without-java} \
+    %{?with_xmvn:--without-java} \
     --with-pkgs=$pkgs \
     %{?with_console:--with-console} \
+    %{?with_acme_dnsjava:--with-acme-dnsjava} \
     --without-test \
+    %{!?with_apiv1:--without-apiv1} \
     dist
 
 ################################################################################
 %install
 ################################################################################
 
-%if %{with maven}
+%if %{with xmvn}
 # install Java binaries
 %mvn_install
 
 # Normally JAR files are installed in /usr/share/java/pki.
-# Since pki-tools.jar uses JNI Maven might install it in
+# Since pki-tools.jar uses JNI XMvn might install it in
 # /usr/lib/java/pki or /usr/share/java/pki depending on the
 # build environment.
 find %{buildroot} -name "*.jar"
@@ -1688,7 +1788,7 @@ else
    ln -sf ../../../..%{_javadir}/pki/pki-tools.jar %{buildroot}%{_jnidir}/pki
 fi
 
-# with maven
+# with xmvn
 %endif
 
 # install PKI console, Javadoc, and native binaries
@@ -1698,9 +1798,20 @@ fi
     --install-dir=%{buildroot} \
     install
 
+%if %{with acme_dnsjava}
+# CMake installs the bundled file in both Java build modes. The adapter's
+# Maven metadata must not generate a dependency on an external dnsjava RPM.
+# Adjust XMvn package metadata only; the source POM retains the dependency.
+%if %{with xmvn}
+xmlstarlet edit --inplace \
+    -d "//_:dependency[_:groupId='dnsjava' and _:artifactId='dnsjava']" \
+    %{buildroot}%{_datadir}/maven-metadata/%{name}-pki-acme.xml
+%endif
+%endif
+
 %if %{without runtime_deps}
 
-%if %{with maven}
+%if %{with xmvn}
 
 %if %{with meta}
 echo "Removing RPM deps from %{buildroot}%{_datadir}/maven-metadata/%{name}.xml"
@@ -1964,7 +2075,7 @@ xmlstarlet edit --inplace \
     %{buildroot}%{_datadir}/maven-metadata/%{name}-pki-est.xml
 %endif
 
-# with maven
+# with xmvn
 %endif
 
 # without runtime_deps
@@ -2038,6 +2149,28 @@ fi
 # Remove world access from existing installation logs
 find /var/log/pki -maxdepth 1 -type f -exec chmod o-rwx {} \;
 
+%if ! %{with apiv1}
+# Remove v1 API JAX-RS/RESTEasy JARs from existing instances when v1 API is dropped
+if [ -d %{_datadir}/pki/server/common/lib ]; then
+    rm -f %{_datadir}/pki/server/common/lib/jackson-jaxrs-base-*.jar
+    rm -f %{_datadir}/pki/server/common/lib/jackson-jaxrs-json-provider-*.jar
+    rm -f %{_datadir}/pki/server/common/lib/jboss-jaxrs-api_2.0_spec-*.jar
+    rm -f %{_datadir}/pki/server/common/lib/jboss-logging-*.jar
+    rm -f %{_datadir}/pki/server/common/lib/resteasy-*.jar
+fi
+
+# Clean up instance-specific library directories
+for instance_dir in /var/lib/pki/*/common/lib; do
+    if [ -d "$instance_dir" ]; then
+        rm -f "$instance_dir"/jackson-jaxrs-base-*.jar
+        rm -f "$instance_dir"/jackson-jaxrs-json-provider-*.jar
+        rm -f "$instance_dir"/jboss-jaxrs-api_2.0_spec-*.jar
+        rm -f "$instance_dir"/jboss-logging-*.jar
+        rm -f "$instance_dir"/resteasy-*.jar
+    fi
+done
+%endif
+
 # Reload systemd daemons on upgrade only
 if [ "$1" == "2" ]
 then
@@ -2050,6 +2183,7 @@ do
     target="/etc/fapolicyd/rules.d/61-pki-$instance.rules"
 
     sed -e "s/\[WORK_DIR\]/\/var\/lib\/pki\/$instance\/work/g" \
+        -e "s/\[USER\]/%{pki_username}/g" \
         /usr/share/pki/server/etc/fapolicy.rules \
         > $target
 
@@ -2070,10 +2204,10 @@ fi
 %if %{with meta}
 %if "%{name}" != "%{product_id}"
 ################################################################################
-%files -n %{product_id} %{?with_maven:-f .mfiles}
+%files -n %{product_id} %{?with_xmvn:-f .mfiles}
 ################################################################################
 %else
-%files %{?with_maven:-f .mfiles}
+%files %{?with_xmvn:-f .mfiles}
 %endif
 
 %doc %{_datadir}/doc/pki/README
@@ -2109,7 +2243,7 @@ fi
 %{_mandir}/man8/pki-upgrade.8.gz
 
 ################################################################################
-%files -n %{product_id}-java %{?with_maven:-f .mfiles-pki-java}
+%files -n %{product_id}-java %{?with_xmvn:-f .mfiles-pki-java}
 ################################################################################
 
 %license base/common/LICENSE
@@ -2117,7 +2251,7 @@ fi
 %{_datadir}/pki/examples/java/
 %{_datadir}/pki/lib/*.jar
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-common.jar
 %endif
 
@@ -2133,7 +2267,7 @@ fi
 %{python3_sitelib}/pki
 
 ################################################################################
-%files -n %{product_id}-tools %{?with_maven:-f .mfiles-pki-tools}
+%files -n %{product_id}-tools %{?with_xmvn:-f .mfiles-pki-tools}
 ################################################################################
 
 %license base/tools/LICENSE
@@ -2202,7 +2336,7 @@ fi
 %{_mandir}/man1/PKICertImport.1.gz
 %{_mandir}/man1/tpsclient.1.gz
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-tools.jar
 %endif
 
@@ -2213,7 +2347,7 @@ fi
 
 %if %{with server}
 ################################################################################
-%files -n %{product_id}-server %{?with_maven:-f .mfiles-pki-server}
+%files -n %{product_id}-server %{?with_xmvn:-f .mfiles-pki-server}
 ################################################################################
 
 %license base/common/THIRD_PARTY_LICENSES
@@ -2272,7 +2406,7 @@ fi
 %if 0%{?fedora}
 %{_sysusersdir}/%{product_id}.conf
 %endif
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-server.jar
 %{_javadir}/pki/pki-server-webapp.jar
 %{_javadir}/pki/pki-tomcat.jar
@@ -2283,7 +2417,7 @@ fi
 %{_javadir}/pki/pki-tomcat-10.1.jar
 %endif
 
-#without maven
+#without xmvn
 %endif
 
 # with server
@@ -2291,13 +2425,19 @@ fi
 
 %if %{with acme}
 ################################################################################
-%files -n %{product_id}-acme %{?with_maven:-f .mfiles-pki-acme}
+%files -n %{product_id}-acme %{?with_xmvn:-f .mfiles-pki-acme}
 ################################################################################
 
+%if %{with acme_dnsjava}
+%license dnsjava-LICENSE
+%endif
 %{_datadir}/pki/acme/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-acme.jar
+%if %{with acme_dnsjava}
+%{_javadir}/pki/pki-acme-dnsjava.jar
+%endif
 %endif
 
 # with acme
@@ -2305,13 +2445,13 @@ fi
 
 %if %{with ca}
 ################################################################################
-%files -n %{product_id}-ca %{?with_maven:-f .mfiles-pki-ca}
+%files -n %{product_id}-ca %{?with_xmvn:-f .mfiles-pki-ca}
 ################################################################################
 
 %license base/ca/LICENSE
 %{_datadir}/pki/ca/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-ca.jar
 %endif
 
@@ -2320,12 +2460,12 @@ fi
 
 %if %{with est}
 ################################################################################
-%files -n %{product_id}-est %{?with_maven:-f .mfiles-pki-est}
+%files -n %{product_id}-est %{?with_xmvn:-f .mfiles-pki-est}
 ################################################################################
 
 %{_datadir}/pki/est/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-est.jar
 %endif
 
@@ -2334,13 +2474,13 @@ fi
 
 %if %{with kra}
 ################################################################################
-%files -n %{product_id}-kra %{?with_maven:-f .mfiles-pki-kra}
+%files -n %{product_id}-kra %{?with_xmvn:-f .mfiles-pki-kra}
 ################################################################################
 
 %license base/kra/LICENSE
 %{_datadir}/pki/kra/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-kra.jar
 %endif
 
@@ -2349,13 +2489,13 @@ fi
 
 %if %{with ocsp}
 ################################################################################
-%files -n %{product_id}-ocsp %{?with_maven:-f .mfiles-pki-ocsp}
+%files -n %{product_id}-ocsp %{?with_xmvn:-f .mfiles-pki-ocsp}
 ################################################################################
 
 %license base/ocsp/LICENSE
 %{_datadir}/pki/ocsp/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-ocsp.jar
 %endif
 
@@ -2364,13 +2504,13 @@ fi
 
 %if %{with tks}
 ################################################################################
-%files -n %{product_id}-tks %{?with_maven:-f .mfiles-pki-tks}
+%files -n %{product_id}-tks %{?with_xmvn:-f .mfiles-pki-tks}
 ################################################################################
 
 %license base/tks/LICENSE
 %{_datadir}/pki/tks/
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-tks.jar
 %endif
 
@@ -2379,7 +2519,7 @@ fi
 
 %if %{with tps}
 ################################################################################
-%files -n %{product_id}-tps %{?with_maven:-f .mfiles-pki-tps}
+%files -n %{product_id}-tps %{?with_xmvn:-f .mfiles-pki-tps}
 ################################################################################
 
 %license base/tps/LICENSE
@@ -2387,7 +2527,7 @@ fi
 %{_mandir}/man5/pki-tps-connector.5.gz
 %{_mandir}/man5/pki-tps-profile.5.gz
 
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-tps.jar
 %endif
 
@@ -2406,12 +2546,12 @@ fi
 
 %if %{with console}
 ################################################################################
-%files -n %{product_id}-console %{?with_maven:-f .mfiles-pki-console}
+%files -n %{product_id}-console %{?with_xmvn:-f .mfiles-pki-console}
 ################################################################################
 
 %license base/console/LICENSE
 %{_bindir}/pkiconsole
-%if %{without maven}
+%if %{without xmvn}
 %{_javadir}/pki/pki-console.jar
 %endif
 

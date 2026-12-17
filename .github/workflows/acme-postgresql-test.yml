@@ -13,6 +13,23 @@ jobs:
     env:
       SHARED: /tmp/workdir/pki
     steps:
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+
+          # Docker is required for build-push-action.
+          # TODO: Enable SSL without build-push-action.
+          # sudo apt-get -y purge --auto-remove docker-ce-cli
+          # sudo apt-get -y install podman-docker
+
+          # use json-file log driver to avoid the following issue:
+          # https://github.com/containers/conmon/issues/348
+          mkdir -p ~/.config/containers
+          cat > ~/.config/containers/containers.conf << EOF
+          [containers]
+          log_driver = "json-file"
+          EOF
+
       - name: Clone repository
         uses: actions/checkout@v7
 
@@ -301,7 +318,7 @@ jobs:
               
       - name: Check client cert
         run: |
-          docker exec client pki client-cert-import \
+          docker exec client pki nss-cert-import \
               --cert /etc/letsencrypt/live/client.example.com/fullchain.pem \
               client1
 
@@ -387,7 +404,7 @@ jobs:
 
       - name: Check renewed client cert
         run: |
-          docker exec client pki client-cert-import \
+          docker exec client pki nss-cert-import \
               --cert /etc/letsencrypt/live/client.example.com/fullchain.pem \
               client2
 

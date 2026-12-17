@@ -1,5 +1,10 @@
 project(server)
 
+set(PKI_SERVER_JAR ${CMAKE_BINARY_DIR}/dist/pki-server.jar
+    CACHE INTERNAL "pki-server.jar"
+)
+
+add_subdirectory(examples)
 add_subdirectory(healthcheck)
 
 # build server classes
@@ -33,10 +38,6 @@ javac(pki-server-classes
 )
 
 add_dependencies(java pki-server-classes)
-
-set(PKI_SERVER_JAR ${CMAKE_BINARY_DIR}/dist/pki-server.jar
-    CACHE INTERNAL "pki-server.jar"
-)
 
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/src/main/resources/META-INF/MANIFEST.MF
@@ -176,10 +177,18 @@ add_custom_command(
     COMMAND ln -sf ../../../lib/pki-common.jar common/lib/pki-common.jar
     COMMAND ln -sf ../../../../../..${JAVA_JAR_INSTALL_DIR}/pki/pki-tomcat.jar common/lib/pki-tomcat.jar
     COMMAND ln -sf ../../../../../..${JAVA_JAR_INSTALL_DIR}/pki/${pkiTomcatJar} common/lib/${pkiTomcatJar}
+)
+
+if(WITH_APIV1)
+add_custom_command(
+    TARGET pki-server-common-lib POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory common/lib
+    COMMAND test ! -d ${CMAKE_SOURCE_DIR}/base/server/lib || cp ${CMAKE_SOURCE_DIR}/base/server/lib/* common/lib
     COMMAND ln -sf ../../../lib/resteasy-jackson2-provider.jar common/lib/resteasy-jackson2-provider.jar
     COMMAND ln -sf ../../../lib/resteasy-jaxrs.jar common/lib/resteasy-jaxrs.jar
     COMMAND ln -sf ${RESTEASY_SERVLET_INITIALIZER_LINK} common/lib/resteasy-servlet-initializer.jar
 )
+endif()
 
 add_custom_target(pki-server-man ALL
     COMMENT "Creating PKI server manuals")
@@ -326,6 +335,38 @@ install(
         GROUP_READ
         WORLD_READ
 )
+
+# Substitute the executable paths into the installed Tomcat service units.
+# This runs at install time so an install-time prefix override (e.g.
+# `cmake --install --prefix ...`) is honored, and it writes straight to each
+# unit's own install destination so concurrent installs never share a
+# generated file. The paths are only resolved in this script's scope, leaving
+# SBIN_INSTALL_DIR/BIN_INSTALL_DIR untouched for the install() destinations of
+# the executables below. The destination is removed first because with
+# CMAKE_INSTALL_MODE=SYMLINK it is a link back to the template, which a write
+# would follow into the source tree.
+foreach(service_unit pki-tomcatd@.service pki-tomcatd-nuxwdog@.service)
+    install(CODE "
+        set(SBIN_INSTALL_DIR \"${SBIN_INSTALL_DIR}\")
+        set(BIN_INSTALL_DIR \"${BIN_INSTALL_DIR}\")
+        set(unit_dir \"${SYSTEMD_LIB_INSTALL_DIR}\")
+        if(NOT IS_ABSOLUTE \"\${SBIN_INSTALL_DIR}\")
+            set(SBIN_INSTALL_DIR \"\${CMAKE_INSTALL_PREFIX}/\${SBIN_INSTALL_DIR}\")
+        endif()
+        if(NOT IS_ABSOLUTE \"\${BIN_INSTALL_DIR}\")
+            set(BIN_INSTALL_DIR \"\${CMAKE_INSTALL_PREFIX}/\${BIN_INSTALL_DIR}\")
+        endif()
+        if(NOT IS_ABSOLUTE \"\${unit_dir}\")
+            set(unit_dir \"\${CMAKE_INSTALL_PREFIX}/\${unit_dir}\")
+        endif()
+        set(unit_file \"\$ENV{DESTDIR}\${unit_dir}/${service_unit}\")
+        file(READ \"${CMAKE_CURRENT_SOURCE_DIR}/share/lib/systemd/system/${service_unit}\" unit)
+        string(CONFIGURE \"\${unit}\" unit)
+        file(REMOVE \"\${unit_file}\")
+        file(WRITE \"\${unit_file}\" \"\${unit}\")
+        file(CHMOD \"\${unit_file}\" PERMISSIONS OWNER_WRITE OWNER_READ GROUP_READ WORLD_READ)
+    ")
+endforeach()
 
 install(
     FILES

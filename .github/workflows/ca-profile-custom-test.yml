@@ -1,9 +1,14 @@
 name: CA with custom profile
+
 # The test will perform the following:
-# - create a custom profile with wide chars in the name and description
-# - enroll a cert with wide chars in the subject DN
-# - create a user with wide chars in the full name
-# - authenticate as the user using the cert
+# - customize CA webapp
+# - build and install a custom auth plugin
+# - register the custom auth plugin
+# - create a auth manager
+# - create a custom profile using the auth manager
+# - enroll a cert with the custom profile
+
+# https://github.com/dogtagpki/pki/wiki/Creating-Authentication-Plugin
 
 on: workflow_call
 
@@ -63,6 +68,32 @@ jobs:
               -D pki_ds_url=ldap://ds.example.com:3389 \
               -v
 
+      - name: Check default auth plugins
+        run: |
+          docker exec pki pki-server ca-config-find \
+              | sed -n \
+                  -e '/^auths\.impl\._/d' \
+                  -e '/^auths\.impl\./p' \
+              | tee output
+
+          cat > expected << EOF
+          auths.impl.AgentCertAuth.class=com.netscape.cms.authentication.AgentCertAuthentication
+          auths.impl.CMCAuth.class=com.netscape.cms.authentication.CMCAuth
+          auths.impl.CMCAuthForEST.class=com.netscape.cms.authentication.CMCAuthForEST
+          auths.impl.CMCUserSignedAuth.class=com.netscape.cms.authentication.CMCUserSignedAuth
+          auths.impl.FlatFileAuth.class=com.netscape.cms.authentication.FlatFileAuth
+          auths.impl.SSLclientCertAuth.class=com.netscape.cms.authentication.SSLclientCertAuthentication
+          auths.impl.SessionAuthentication.class=com.netscape.cms.authentication.SessionAuthentication
+          auths.impl.SharedToken.class=com.netscape.cms.authentication.SharedSecret
+          auths.impl.TokenAuth.class=com.netscape.cms.authentication.TokenAuthentication
+          auths.impl.UidPwdDirAuth.class=com.netscape.cms.authentication.UidPwdDirAuthentication
+          auths.impl.UidPwdGroupDirAuth.class=com.netscape.cms.authentication.UidPwdGroupDirAuthentication
+          auths.impl.UidPwdPinDirAuth.class=com.netscape.cms.authentication.UidPwdPinDirAuthentication
+          auths.impl.UserPwdDirAuth.class=com.netscape.cms.authentication.UserPwdDirAuthentication
+          EOF
+
+          diff expected output
+
       - name: Install CA admin cert
         run: |
           docker exec pki pki-server cert-export \
@@ -78,62 +109,216 @@ jobs:
               --pkcs12 /root/.dogtag/pki-tomcat/ca_admin_cert.p12 \
               --password Secret.123
 
-      - name: Retrieve caUserCert profile
+      - name: Undeploy CA webapp
         run: |
-          # export caUserCert profile
+          docker exec pki pki-server webapp-undeploy \
+              --wait \
+              ca
+
+      - name: Customize CA webapp folder
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Customizing-PKI-Subsystem
+          # this is needed to install custom plugin
+
+          # create CA webapp deployment folder
+          docker exec pki mkdir -p /var/lib/pki/pki-tomcat/webapps/ca
+
+          # create links to files in original CA webapp folder
+          docker exec pki \
+              find /usr/share/pki/ca/webapps/ca \
+              -mindepth 1 \
+              -maxdepth 1 \
+              -exec ln -s {} /var/lib/pki/pki-tomcat/webapps/ca \;
+
+          # update owner/permission
+          docker exec pki chown -R pkiuser:pkiuser /var/lib/pki/pki-tomcat/webapps/ca
+
+          docker exec pki ls -l /var/lib/pki/pki-tomcat/webapps/ca
+
+      - name: Customize CA webapp WEB-INF folder
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Customizing-PKI-Subsystem
+          # this is needed to install custom plugin
+
+          # replace WEB-INF link with actual folder
+          docker exec pki rm -f /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF
+          docker exec pki mkdir -p /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF
+
+          # create links to files in original WEB-INF folder
+          docker exec pki \
+              find /usr/share/pki/ca/webapps/ca/WEB-INF \
+              -mindepth 1 \
+              -maxdepth 1 \
+              -exec ln -s {} /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF \;
+
+          # update owner/permission
+          docker exec pki chown -R pkiuser:pkiuser /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF
+
+          docker exec pki ls -l /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF
+
+      - name: Customize CA webapp WEB-INF/classes folder
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Customizing-PKI-Subsystem
+          # this is needed to install custom plugin
+
+          # replace WEB-INF/classes link with actual folder
+          docker exec pki rm -f /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+          docker exec pki mkdir -p /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+          # create links to files in original WEB-INF/classes folder
+          docker exec pki \
+              find /usr/share/pki/ca/webapps/ca/WEB-INF/classes \
+              -mindepth 1 \
+              -maxdepth 1 \
+              -exec ln -s {} /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes \;
+
+          # update owner/permission
+          docker exec pki chown -R pkiuser:pkiuser /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+          docker exec pki ls -l /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+      - name: Build and install custom auth plugin
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Building-Authentication-Plugin
+          # https://github.com/dogtagpki/pki/wiki/Installing-Authentication-Plugin
+
+          docker exec pki dnf install -y java-25-openjdk-devel
+
+          # build and install plugin binaries in WEB-INF/classes
+          docker exec -w /usr/share/pki/server/examples/java pki \
+              javac \
+              -cp "/usr/share/pki/server/common/lib/*:/usr/share/pki/server/webapps/pki/WEB-INF/lib/*" \
+              -d /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes \
+              com/example/pki/server/auth/CustomAuthPlugin.java
+
+          # replace WEB-INF/classes/logging.properties link with an actual file
+          docker exec pki \
+              rm -f /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes/logging.properties
+          docker exec pki cp \
+              /usr/share/pki/ca/webapps/ca/WEB-INF/classes/logging.properties \
+              /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+          # update logging.properties to enable logging for the plugin
+          docker exec -i pki \
+              tee -a /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes/logging.properties << EOF
+          com.example.pki.server.auth.level = INFO
+          EOF
+          docker exec pki cat /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes/logging.properties
+
+          # update owner/permission
+          docker exec pki chown -R pkiuser:pkiuser /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+          docker exec pki ls -lR /var/lib/pki/pki-tomcat/webapps/ca/WEB-INF/classes
+
+      - name: Register custom auth plugin
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Registering-Authentication-Plugin
+
+          docker exec pki pki-server ca-config-set \
+              auths.impl.CustomAuthPlugin.class \
+              com.example.pki.server.auth.CustomAuthPlugin
+
+          docker exec pki pki-server ca-config-find \
+              | sed -n \
+                  -e '/^auths\.impl\._/d' \
+                  -e '/^auths\.impl\./p' \
+              | tee output
+
+          cat > expected << EOF
+          auths.impl.AgentCertAuth.class=com.netscape.cms.authentication.AgentCertAuthentication
+          auths.impl.CMCAuth.class=com.netscape.cms.authentication.CMCAuth
+          auths.impl.CMCAuthForEST.class=com.netscape.cms.authentication.CMCAuthForEST
+          auths.impl.CMCUserSignedAuth.class=com.netscape.cms.authentication.CMCUserSignedAuth
+          auths.impl.CustomAuthPlugin.class=com.example.pki.server.auth.CustomAuthPlugin
+          auths.impl.FlatFileAuth.class=com.netscape.cms.authentication.FlatFileAuth
+          auths.impl.SSLclientCertAuth.class=com.netscape.cms.authentication.SSLclientCertAuthentication
+          auths.impl.SessionAuthentication.class=com.netscape.cms.authentication.SessionAuthentication
+          auths.impl.SharedToken.class=com.netscape.cms.authentication.SharedSecret
+          auths.impl.TokenAuth.class=com.netscape.cms.authentication.TokenAuthentication
+          auths.impl.UidPwdDirAuth.class=com.netscape.cms.authentication.UidPwdDirAuthentication
+          auths.impl.UidPwdGroupDirAuth.class=com.netscape.cms.authentication.UidPwdGroupDirAuthentication
+          auths.impl.UidPwdPinDirAuth.class=com.netscape.cms.authentication.UidPwdPinDirAuthentication
+          auths.impl.UserPwdDirAuth.class=com.netscape.cms.authentication.UserPwdDirAuthentication
+          EOF
+
+          diff expected output
+
+      - name: Add custom auth manager
+        run: |
+          # https://github.com/dogtagpki/pki/wiki/Creating-Authentication-Manager
+
+          docker exec pki pki-server ca-config-set auths.instance.CustomAuthManager.pluginName CustomAuthPlugin
+
+      - name: Redeploy CA subsystem
+        run: |
+          docker exec pki pki-server webapp-deploy \
+              --descriptor /usr/share/pki/ca/conf/Catalina/localhost/ca.xml \
+              --doc-base /var/lib/pki/pki-tomcat/webapps/ca \
+              --wait \
+              ca
+
+      - name: Retrieve caDirUserCert profile
+        run: |
+          # use caDirUserCert as template
           docker exec pki pki \
               -n caadmin \
               ca-profile-show \
-              --output $SHARED/profile.xml \
-              caUserCert
+              --output $SHARED/CustomProfile.xml \
+              caDirUserCert
 
-          cat profile.xml
+          cat CustomProfile.xml
 
       - name: Create custom profile
         run: |
           # allow updates
-          sudo chmod go+w profile.xml
+          sudo chmod go+w CustomProfile.xml
 
           # update profile ID
           xmlstarlet edit --inplace \
               -u "/Profile/@id" \
-              -v "custom" \
-              profile.xml
+              -v "CustomProfile" \
+              CustomProfile.xml
 
           # update profile name
           xmlstarlet edit --inplace \
               -u "/Profile/name" \
-              -v "五輪真弓" \
-              profile.xml
+              -v "中文 Cert Profile" \
+              CustomProfile.xml
 
           # update profile description
           xmlstarlet edit --inplace \
               -u "/Profile/description" \
-              -v "Certificate profile for 五輪真弓" \
-              profile.xml
+              -v "Certificate profile in 中文" \
+              CustomProfile.xml
 
-          cat profile.xml
+          # update profile authenticator ID
+          xmlstarlet edit --inplace \
+              -u "/Profile/authenticatorId" \
+              -v "CustomAuthManager" \
+              CustomProfile.xml
+
+          cat CustomProfile.xml
 
       - name: Add custom profile
         run: |
-          # add custom profile
           docker exec pki pki \
               -n caadmin \
               ca-profile-add \
-              $SHARED/profile.xml
+              $SHARED/CustomProfile.xml
 
-          # enable custom profile
+      - name: Enable custom profile
+        run: |
           docker exec pki pki \
               -n caadmin \
               ca-profile-enable \
-              custom
+              CustomProfile
 
       - name: Check custom profile info
         run: |
           docker exec pki pki \
               -n caadmin \
               ca-profile-show \
-              custom \
+              CustomProfile \
               | tee output
 
           sed -n \
@@ -142,8 +327,8 @@ jobs:
               output > actual
 
           cat > expected << EOF
-            Name: 五輪真弓
-            Description: Certificate profile for 五輪真弓
+            Name: 中文 Cert Profile
+            Description: Certificate profile in 中文
           EOF
 
           diff expected actual
@@ -154,7 +339,7 @@ jobs:
               -n caadmin \
               ca-profile-show \
               --raw \
-              custom \
+              CustomProfile \
               | tee output
 
           sed -n \
@@ -163,13 +348,13 @@ jobs:
               output > actual
 
           cat > expected << EOF
-          desc=Certificate profile for 五輪真弓
-          name=五輪真弓
+          desc=Certificate profile in 中文
+          name=中文 Cert Profile
           EOF
 
       - name: Check custom profile config file
         run: |
-          docker exec pki cat /var/lib/pki/pki-tomcat/ca/profiles/ca/custom.cfg \
+          docker exec pki cat /var/lib/pki/pki-tomcat/ca/profiles/ca/CustomProfile.cfg \
               | tee output
 
           sed -n \
@@ -178,132 +363,92 @@ jobs:
               output > actual
 
           cat > expected << EOF
-          desc=Certificate profile for 五輪真弓
-          name=五輪真弓
+          desc=Certificate profile in 中文
+          name=中文 Cert Profile
           EOF
 
           diff expected actual
 
-      - name: Create user cert using custom profile
+      - name: Create cert request
         run: |
-          # create cert request
           docker exec pki pki nss-cert-request \
-              --subject "UID=testuser,CN=五輪真弓" \
-              --ext /usr/share/pki/tools/examples/certs/testuser.conf \
+              --subject "UID=testuser,OU=people,DC=example,DC=com" \
               --csr testuser.csr
 
-          # submit cert request
-          docker exec pki pki ca-cert-request-submit \
-              --profile custom \
-              --csr-file testuser.csr \
-              | tee output
-
-          REQUEST_ID=$(sed -n "s/^\s*Request ID:\s*\(\S*\)$/\1/p" output)
-
-          # approve cert request
-          docker exec pki pki \
-              -n caadmin \
-              ca-cert-request-approve \
-              --force \
-              $REQUEST_ID \
-              | tee output
-
-          CERT_ID=$(sed -n "s/^\s*Certificate ID:\s*\(\S*\)$/\1/p" output)
-          echo $CERT_ID > cert.id
-
-      - name: Check user cert
+      - name: Issue cert
         run: |
-          CERT_ID=$(cat cert.id)
+          echo "Secret.123" > password.txt
 
-          docker exec pki pki ca-cert-show $CERT_ID | tee output
+          docker exec pki pki ca-cert-issue \
+              --profile CustomProfile \
+              --username testuser \
+              --password-file $SHARED/password.txt \
+              --csr-file testuser.csr \
+              --output-file testuser.crt
 
-          sed -n \
-              -e "/^\s*Subject DN:/p" \
+          # import cert
+          docker exec pki pki nss-cert-import testuser --cert testuser.crt
+          docker exec pki pki nss-cert-show testuser | tee output
+
+          # normalize output
+          sed \
+              -e '/^ *Serial Number:/d' \
+              -e '/^ *Not Valid Before:/d' \
+              -e '/^ *Not Valid After:/d' \
               output > actual
 
           cat > expected << EOF
-            Subject DN: UID=testuser,CN=五輪真弓
+            Nickname: testuser
+            Subject DN: UID=testuser,OU=people,DC=example,DC=com
+            Issuer DN: CN=CA Signing Certificate,OU=pki-tomcat,O=EXAMPLE
+            Trust Flags: u,u,u
           EOF
 
           diff expected actual
 
-      - name: Create user using user cert
-        run: |
-          CERT_ID=$(cat cert.id)
-
-          # export cert
-          docker exec pki pki ca-cert-export \
-              --output-file testuser.crt \
-              $CERT_ID
-
-          docker exec pki pki \
-              -n caadmin \
-              ca-user-add \
-              --full-name "五輪真弓" \
-              --type adminType \
-              --cert-file testuser.crt \
-              testuser
-
-          docker exec pki pki \
-              -n caadmin \
-              ca-user-membership-add \
-              testuser \
-              "Administrators"
-
-      - name: Check user using pki ca-user-show
+      - name: Disable custom profile
         run: |
           docker exec pki pki \
               -n caadmin \
-              ca-user-show \
-              testuser \
-              | tee output
+              ca-profile-disable \
+              CustomProfile
 
-          cat > expected << EOF
-          ---------------
-          User "testuser"
-          ---------------
-            User ID: testuser
-            Full name: 五輪真弓
-            Type: adminType
-          EOF
-
-          diff expected output
-
-      - name: Check user using pki-server ca-user-show
+      - name: Remove custom profile
         run: |
-          docker exec pki pki-server ca-user-show \
-              testuser \
-              | tee output
-
-          cat > expected << EOF
-            User ID: testuser
-            Full Name: 五輪真弓
-            Type: adminType
-          EOF
-
-          diff expected output
-
-      - name: Check authentication using user cert
-        run: |
-          # import cert
-          docker exec pki pki nss-cert-import \
-              --cert testuser.crt \
-              testuser
-
-          # authenticate as test user
           docker exec pki pki \
-              -n testuser \
-              ca-user-show \
-              testuser \
+              -n caadmin \
+              ca-profile-del \
+              CustomProfile
+
+      - name: Remove custom auth manager
+        run: |
+          docker exec pki pki-server ca-config-unset auths.instance.CustomAuthManager.pluginName
+
+      - name: Remove custom auth plugin
+        run: |
+          docker exec pki pki-server ca-config-unset \
+              auths.impl.CustomAuthPlugin.class \
+
+          docker exec pki pki-server ca-config-find \
+              | sed -n \
+                  -e '/^auths\.impl\._/d' \
+                  -e '/^auths\.impl\./p' \
               | tee output
 
           cat > expected << EOF
-          ---------------
-          User "testuser"
-          ---------------
-            User ID: testuser
-            Full name: 五輪真弓
-            Type: adminType
+          auths.impl.AgentCertAuth.class=com.netscape.cms.authentication.AgentCertAuthentication
+          auths.impl.CMCAuth.class=com.netscape.cms.authentication.CMCAuth
+          auths.impl.CMCAuthForEST.class=com.netscape.cms.authentication.CMCAuthForEST
+          auths.impl.CMCUserSignedAuth.class=com.netscape.cms.authentication.CMCUserSignedAuth
+          auths.impl.FlatFileAuth.class=com.netscape.cms.authentication.FlatFileAuth
+          auths.impl.SSLclientCertAuth.class=com.netscape.cms.authentication.SSLclientCertAuthentication
+          auths.impl.SessionAuthentication.class=com.netscape.cms.authentication.SessionAuthentication
+          auths.impl.SharedToken.class=com.netscape.cms.authentication.SharedSecret
+          auths.impl.TokenAuth.class=com.netscape.cms.authentication.TokenAuthentication
+          auths.impl.UidPwdDirAuth.class=com.netscape.cms.authentication.UidPwdDirAuthentication
+          auths.impl.UidPwdGroupDirAuth.class=com.netscape.cms.authentication.UidPwdGroupDirAuthentication
+          auths.impl.UidPwdPinDirAuth.class=com.netscape.cms.authentication.UidPwdPinDirAuthentication
+          auths.impl.UserPwdDirAuth.class=com.netscape.cms.authentication.UserPwdDirAuthentication
           EOF
 
           diff expected output

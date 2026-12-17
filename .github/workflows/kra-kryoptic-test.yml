@@ -53,9 +53,10 @@ jobs:
               --network-alias=pki.example.com \
               pki
 
-          # get Fedora version
+      - name: Get Fedora version
+        run: |
           FEDORA_VERSION=$(docker exec pki sed -n 's/^VERSION_ID=//p' /etc/os-release)
-          echo "FEDORA_VERSION=$FEDORA_VERSION" >> $GITHUB_ENV
+          echo "FEDORA_VERSION=$FEDORA_VERSION" | tee -a $GITHUB_ENV
 
       - name: Configure crypto-policies
         if: ${{ fromJSON(env.FEDORA_VERSION) < 44 }}
@@ -189,23 +190,6 @@ jobs:
           grep "Serial Number:" output | wc -l > actual
 
           diff expected actual
-
-      - name: Configure profiles
-        run: |
-          # allow ML-KEM-768 in caInternalAuthDRMstorageCert
-          # NOTE: update this step after PR #5338 is merged
-          docker exec pki sed -i \
-              -e "s/^\(.*\.keyParameters\)=\(.*\)$/\1=\2,768/" \
-              /var/lib/pki/pki-tomcat/ca/profiles/ca/caInternalAuthDRMstorageCert.cfg
-
-          # allow ML-KEM-768 in caInternalAuthTransportCert
-          # NOTE: update this step after PR #5338 is merged
-          docker exec pki sed -i \
-              -e "s/^\(.*\.keyParameters\)=\(.*\)$/\1=\2,768/" \
-              /var/lib/pki/pki-tomcat/ca/profiles/ca/caInternalAuthTransportCert.cfg
-
-          # restart CA
-          docker exec pki pki-server ca-redeploy --wait
 
       - name: Install KRA with HSM
         run: |

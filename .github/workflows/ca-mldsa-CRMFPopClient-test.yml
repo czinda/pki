@@ -50,9 +50,10 @@ jobs:
 
           docker exec pki dnf install -y dumpasn1
 
-          # get Fedora version
+      - name: Get Fedora version
+        run: |
           FEDORA_VERSION=$(docker exec pki sed -n 's/^VERSION_ID=//p' /etc/os-release)
-          echo "FEDORA_VERSION=$FEDORA_VERSION" >> $GITHUB_ENV
+          echo "FEDORA_VERSION=$FEDORA_VERSION" | tee -a $GITHUB_ENV
 
       - name: Enable ML-DSA in default crypto-policies
         if: ${{ fromJSON(env.FEDORA_VERSION) < 44 }}

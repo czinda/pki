@@ -54,9 +54,10 @@ jobs:
 
           docker exec pki dnf install -y jq dumpasn1
 
-          # get Fedora version
+      - name: Get Fedora version
+        run: |
           FEDORA_VERSION=$(docker exec pki sed -n 's/^VERSION_ID=//p' /etc/os-release)
-          echo "FEDORA_VERSION=$FEDORA_VERSION" >> $GITHUB_ENV
+          echo "FEDORA_VERSION=$FEDORA_VERSION" | tee -a $GITHUB_ENV
 
       - name: Enable ML-DSA in default crypto-policies
         if: ${{ fromJSON(env.FEDORA_VERSION) < 44 }}
@@ -76,10 +77,9 @@ jobs:
 
       - name: Configure caInternalAuthTransportCert profile
         run: |
-          # allow ML-KEM-768
-          # NOTE: update this step once PR #5338 is merged
+          # allow ML-KEM-768 via allowedKeys (after RSA allowedKeys block)
           docker exec pki sed -i \
-              -e "s/^\(.*\.keyParameters\)=.*$/\1=1024,2048,3072,4096,768/" \
+              -e '/^policyset\.transportCertSet\.3\.constraint\.params\.allowedKeys\.RSA\.4096=true/a policyset.transportCertSet.3.constraint.params.allowedKeys.MLKEM.768=true' \
               /var/lib/pki/pki-tomcat/ca/profiles/ca/caInternalAuthTransportCert.cfg
 
           # restart CA

@@ -67,11 +67,11 @@ public class ClientCertImportCLI extends CommandCLI {
 
         super.createOptions();
 
-        Option option = new Option(null, "cert", true, "Certificate file to import.");
+        Option option = new Option(null, "cert", true, "DEPRECATED: Certificate file to import.");
         option.setArgName("path");
         options.addOption(option);
 
-        option = new Option(null, "ca-cert", true, "CA certificate file to import.");
+        option = new Option(null, "ca-cert", true, "DEPRECATED: CA certificate file to import.");
         option.setArgName("path");
         options.addOption(option);
 
@@ -79,7 +79,7 @@ public class ClientCertImportCLI extends CommandCLI {
         option.setArgName("path");
         options.addOption(option);
 
-        option = new Option(null, "pkcs12", true, "PKCS #12 file to import.");
+        option = new Option(null, "pkcs12", true, "DEPRECATED: PKCS #12 file to import.");
         option.setArgName("path");
         options.addOption(option);
 
@@ -160,6 +160,9 @@ public class ClientCertImportCLI extends CommandCLI {
         // load the certificate
         if (certPath != null) {
 
+            logger.warn("The --cert option has been deprecated. Use the following command instead:");
+            logger.warn("  $ pki nss-cert-import --cert <filename>");
+
             logger.info("Importing certificate from " + certPath);
 
             if (nickname == null) {
@@ -173,6 +176,9 @@ public class ClientCertImportCLI extends CommandCLI {
             System.out.println("Imported certificate \"" + nickname + "\"");
 
         } else if (caCertPath != null) {
+
+            logger.warn("The --ca-cert option has been deprecated. Use the following command instead:");
+            logger.warn("  $ pki nss-cert-import --cert <filename> --trust CT,C,C");
 
             logger.info("Importing CA certificate from " + caCertPath);
 
@@ -199,6 +205,9 @@ public class ClientCertImportCLI extends CommandCLI {
             importPKCS7(pkcs7Path, nickname, trustFlags);
 
         } else if (pkcs12Path != null) {
+
+            logger.warn("The --pkcs12 option has been deprecated. Use the following command instead:");
+            logger.warn("  $ pki pkcs12-import --pkcs12 <filename>");
 
             logger.info("Importing certificates from " + pkcs12Path);
 

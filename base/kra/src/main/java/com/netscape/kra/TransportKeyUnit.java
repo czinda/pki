@@ -237,10 +237,10 @@ public class TransportKeyUnit extends EncryptionUnit {
             if (mCert != null) {
                 try {
                     certB64 = Utils.base64encode(mCert.getEncoded(), true).replaceAll("\n", "").replaceAll("\r", "");
-                    logger.info("TransportKeyUnitServlet: transport cert: " + certB64);
+                    logger.debug("TransportKeyUnitServlet: transport cert: " + certB64);
                     if (transportCert.equals(certB64)) {
                         cert = mCert;
-                        logger.debug("TransportKeyUnit:  Transport certificate verified");
+                        logger.debug("TransportKeyUnit: Transport certificate verified");
                     }
                 } catch (Exception e) {
                     logger.warn("Unable to check transport cert: " + e.getMessage(), e);
@@ -252,7 +252,7 @@ public class TransportKeyUnit extends EncryptionUnit {
                     logger.info("TransportKeyUnit: new transport cert: " + certB64);
                     if (transportCert.equals(certB64)) {
                         cert = mNewCert;
-                        logger.debug("TransportKeyUnit:  New transport certificate verified");
+                        logger.debug("TransportKeyUnit: New transport certificate verified");
                     }
                 } catch (Exception e) {
                     logger.warn("Unable to check new transport cert: " + e.getMessage(), e);
@@ -336,27 +336,44 @@ public class TransportKeyUnit extends EncryptionUnit {
         CryptoToken token = getToken(transCert);
         PrivateKey wrappingKey = getPrivateKey(transCert);
         String priKeyAlgo = wrappingKey.getAlgorithm();
-        WrappingParams params = WrappingParams.getWrappingParamsFromArchiveOptions(
-                wrapOID,
-                priKeyAlgo,
-                new IVParameterSpec(wrapIV));
 
-        KeyWrapAlgorithm skWrapAlgorithm = null;
+        WrappingParams params = null;
+        SymmetricKey sk = null;
 
-        if ("RSA".equals(priKeyAlgo)) {
-            skWrapAlgorithm = rsaKeyWrapAlg;
+        if (CryptoUtil.isAlgorithmMLKEM(priKeyAlgo)) {
+            logger.debug("TransportKeyUnit.decryptExternalPrivate: Using ML-KEM decapsulation");
+            params = WrappingParams.getWrappingParamsFromArchiveOptions(
+                    wrapOID,
+                    "AES",
+                    new IVParameterSpec(wrapIV));
+            sk = CryptoUtil.decapsulateMLKEM(wrappingKey,
+                     encSymmKey,
+                     params.getPayloadEncryptionAlgorithm());
+            logger.debug("TransportKeyUnit.decryptExternalPrivate: ML-KEM decapsulation successful");
+
         } else {
-            skWrapAlgorithm = params.getSkWrapAlgorithm();
-        }
+            params = WrappingParams.getWrappingParamsFromArchiveOptions(
+                    wrapOID,
+                    priKeyAlgo,
+                    new IVParameterSpec(wrapIV));
 
-        SymmetricKey sk = CryptoUtil.unwrap(
-                token,
-                params.getSkType(),
-                params.getSkType().equals(SymmetricKey.DES3)? 0: params.getSkLength(),
-                SymmetricKey.Usage.DECRYPT,
-                wrappingKey,
-                encSymmKey,
-                skWrapAlgorithm);
+            KeyWrapAlgorithm skWrapAlgorithm = null;
+
+            if ("RSA".equals(priKeyAlgo)) {
+                skWrapAlgorithm = rsaKeyWrapAlg;
+            } else {
+                skWrapAlgorithm = params.getSkWrapAlgorithm();
+            }
+
+            sk = CryptoUtil.unwrap(
+                    token,
+                    params.getSkType(),
+                    params.getSkType().equals(SymmetricKey.DES3)? 0: params.getSkLength(),
+                    SymmetricKey.Usage.DECRYPT,
+                    wrappingKey,
+                    encSymmKey,
+                    skWrapAlgorithm);
+        }
 
         return CryptoUtil.decryptUsingSymmetricKey(
                 token,
@@ -497,7 +514,7 @@ public class TransportKeyUnit extends EncryptionUnit {
             // until we attempt the operation. Try the legacy mechanism as fallback.
 
             KeyWrapAlgorithm currentAlg = params.getPayloadWrapAlgorithm();
-            if (currentAlg == KeyWrapAlgorithm.AES_KEY_WRAP_PAD_KWP) { 
+            if (currentAlg == KeyWrapAlgorithm.AES_KEY_WRAP_PAD_KWP) {
                 logger.debug("TransportKeyUnit.unwrap: KWP unwrap failed, retrying with AES_KEY_WRAP_PAD: Original Failure: " + e.getMessage());
                 params.setPayloadWrapAlgorithm(KeyWrapAlgorithm.AES_KEY_WRAP_PAD);
 

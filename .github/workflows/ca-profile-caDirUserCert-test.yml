@@ -1,5 +1,5 @@
 name: CA with caDirUserCert profile
-# https://github.com/dogtagpki/pki/wiki/Certificate-Enrollment-with-Directory-Authenticated-Profile
+# https://github.com/dogtagpki/pki/wiki/Setting-Up-Certificate-Enrollment-with-Directory-Authentication
 
 on: workflow_call
 
@@ -43,8 +43,7 @@ jobs:
               --password=Secret.123 \
               ds
 
-      # https://github.com/dogtagpki/pki/wiki/Configuring-Directory-Authenticated-Certificate-Profiles
-      - name: Prepare LDAP user
+      - name: Add LDAP users
         run: |
           docker exec -i ds ldapadd \
               -H ldap://ds.example.com:3389 \
@@ -97,6 +96,11 @@ jobs:
               --network-alias=pki.example.com \
               pki
 
+      - name: Get Fedora version
+        run: |
+          FEDORA_VERSION=$(docker exec pki sed -n 's/^VERSION_ID=//p' /etc/os-release)
+          echo "FEDORA_VERSION=$FEDORA_VERSION" | tee -a $GITHUB_ENV
+
       - name: Install CA
         run: |
           docker exec pki pkispawn \
@@ -116,12 +120,14 @@ jobs:
           docker exec pki pki-server ca-config-set auths.instance.UserDirEnrollment.ldap.ldapconn.port 3389
           docker exec pki pki-server ca-config-set auths.instance.UserDirEnrollment.ldap.ldapconn.secureConn false
 
-          # enable caDirUserCert profile
+      - name: Enable caDirUserCert profile
+        run: |
           docker exec pki sed -i \
               -e "s/^\(enable\)=.*/\1=true/" \
               /var/lib/pki/pki-tomcat/ca/profiles/ca/caDirUserCert.cfg
 
-          # restart CA subsystem
+      - name: Restart CA subsystem
+        run: |
           docker exec pki pki-server ca-redeploy --wait
 
       - name: Set up CA admin
@@ -164,19 +170,20 @@ jobs:
           diff expected actual
 
       - name: Check enrollment using XML
+        if: ${{ fromJSON(env.FEDORA_VERSION) < 45 }}
         run: |
           # generate cert request
           docker exec pki pki nss-cert-request \
               --subject "UID=testuser2" \
               --csr $SHARED/testuser2.csr
 
-          # retrieve request template
+          # retrieve request template using REST API v1
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certrequests/profiles/caDirUserCert \
+              https://pki.example.com:8443/ca/v1/certrequests/profiles/caDirUserCert \
               | xmllint --format - \
               | tee testuser2-request.xml
 
@@ -206,7 +213,7 @@ jobs:
 
           cat testuser2-request.xml
 
-          # submit request
+          # submit request using REST API v1
           docker exec pki curl \
               -k \
               -s \
@@ -214,18 +221,18 @@ jobs:
               -d @$SHARED/testuser2-request.xml \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certrequests \
+              https://pki.example.com:8443/ca/v1/certrequests \
               | xmllint --format - \
               | tee testuser2-response.xml
           CERT_ID=$(xmlstarlet sel -t -v '/CertRequestInfos/CertRequestInfo/certID' testuser2-response.xml)
 
-          # retrieve cert
+          # retrieve cert using REST API v1
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certs/$CERT_ID \
+              https://pki.example.com:8443/ca/v1/certs/$CERT_ID \
               | xmllint --format - \
               | tee testuser2-cert.xml
 
@@ -252,13 +259,13 @@ jobs:
               --subject "UID=testuser3" \
               --csr $SHARED/testuser3.csr
 
-          # retrieve request template
+          # retrieve request template using REST API v2
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certrequests/profiles/caDirUserCert \
+              https://pki.example.com:8443/ca/v2/certrequests/profiles/caDirUserCert \
               | python -m json.tool \
               | tee testuser3-request.json
 
@@ -280,7 +287,7 @@ jobs:
 
           cat testuser3-request.json
 
-          # submit request
+          # submit request using REST API v2
           docker exec pki curl \
               -k \
               -s \
@@ -288,18 +295,18 @@ jobs:
               -d @$SHARED/testuser3-request.json \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certrequests \
+              https://pki.example.com:8443/ca/v2/certrequests \
               | python -m json.tool \
               | tee testuser3-response.json
           CERT_ID=$(jq -j '.entries[].certId' testuser3-response.json)
 
-          # retrieve cert
+          # retrieve cert using REST API v2
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certs/$CERT_ID \
+              https://pki.example.com:8443/ca/v2/certs/$CERT_ID \
               | python -m json.tool \
               | tee testuser3-cert.json
           jq -j '.Encoded' testuser3-cert.json | tee testuser3.crt

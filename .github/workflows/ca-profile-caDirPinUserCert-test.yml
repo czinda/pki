@@ -1,5 +1,5 @@
 name: CA with caDirPinUserCert profile
-# https://github.com/dogtagpki/pki/wiki/Certificate-Enrollment-with-PIN-Authenticated-Profile
+# https://github.com/dogtagpki/pki/wiki/Setting-Up-Certificate-Enrollment-with-PIN-Authentication
 
 on: workflow_call
 
@@ -43,21 +43,12 @@ jobs:
               --password=Secret.123 \
               ds
 
-      - name: Add LDAP users and PIN manager
+      - name: Add LDAP users
         run: |
           docker exec -i ds ldapadd \
               -H ldap://ds.example.com:3389 \
               -D "cn=Directory Manager" \
               -w Secret.123 << EOF
-          dn: uid=pinmanager,dc=example,dc=com
-          objectClass: person
-          objectClass: organizationalPerson
-          objectClass: inetOrgPerson
-          uid: pinmanager
-          cn: PIN Manager
-          sn: Manager
-          userPassword: Secret.123
-
           dn: ou=people,dc=example,dc=com
           objectclass: top
           objectclass: organizationalUnit
@@ -105,9 +96,14 @@ jobs:
               --network-alias=pki.example.com \
               pki
 
-      - name: Set up LDAP schema and ACI attrs
+      - name: Get Fedora version
         run: |
-          # configure setpin.conf
+          FEDORA_VERSION=$(docker exec pki sed -n 's/^VERSION_ID=//p' /etc/os-release)
+          echo "FEDORA_VERSION=$FEDORA_VERSION" | tee -a $GITHUB_ENV
+
+      - name: Set up PIN database
+        run: |
+          # configure setpin
           docker exec pki sed \
               -e "s/^host=.*$/host=ds.example.com/" \
               -e "s/^port=.*$/port=3389/" \
@@ -118,10 +114,132 @@ jobs:
               -e "s/^basedn=.*$/basedn=ou=people,dc=example,dc=com/" \
               /usr/share/pki/tools/setpin.conf | tee setpin.conf
 
-          # run setpin to set up LDAP schema and ACI attrs
-          docker exec pki setpin optfile=$SHARED/setpin.conf
+          # run setpin
+          # NOTE: currently setpin will crash due to buffer overflow
+          # so the operations need to be executed manually instead
+          # docker exec pki setpin optfile=$SHARED/setpin.conf
 
-          # get ACI attrs
+      - name: Add PIN schema
+        run: |
+          docker exec -i ds ldapmodify \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 << EOF
+          dn: cn=schema
+          changeType: modify
+          add: attributeTypes
+          attributeTypes: ( pin-oid NAME 'pin' DESC 'User Defined Attribute' SYNTAX 1.3.6.1.4.1.1466.115.121.1.40 SINGLE-VALUE X-ORIGIN ( 'custom for setpin' 'user defined' ) )
+          -
+          add: objectClasses
+          objectClasses: ( 2.16.840.1.117370.999.1.2.10 NAME 'pinPerson' DESC 'User Defined ObjectClass' SUP top STRUCTURAL MAY ( aci $ pin ) X-ORIGIN 'user defined' )
+          -
+          EOF
+
+      - name: Add PIN manager
+        run: |
+          docker exec -i ds ldapadd \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 << EOF
+          dn: uid=pinmanager,dc=example,dc=com
+          objectClass: person
+          objectClass: organizationalPerson
+          objectClass: inetOrgPerson
+          uid: pinmanager
+          cn: PIN Manager
+          sn: Manager
+          userPassword: Secret.123
+          EOF
+
+      - name: Add PIN access control
+        run: |
+          docker exec -i ds ldapmodify \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 << EOF
+          dn: ou=people,dc=example,dc=com
+          changeType: modify
+          add: aci
+          aci: (target="ldap:///ou=people,dc=example,dc=com")(targetattr="pin")(version 3.0; acl "Pin attribute"; allow (all) userdn = "ldap:///uid=pinmanager,dc=example,dc=com"; deny(proxy,selfwrite,compare,add,write,delete,search) userdn = "ldap:///self";)
+          aci: (target="ldap:///ou=people,dc=example,dc=com")(targetattr="objectclass")(version 3.0; acl "Pin Objectclass"; allow (all) userdn = "ldap:///uid=pinmanager,dc=example,dc=com";)
+          -
+          EOF
+
+      - name: Check PIN schema
+        run: |
+          # check pin attribute type
+          docker exec pki ldapsearch \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 \
+              -b cn=schema \
+              -o ldif_wrap=no \
+              -LLL \
+              attributeTypes \
+              | tee output
+
+          sed -n "/^attributeTypes:\s*(\s*\S\+\s*NAME\s*'pin'/p" output > actual
+
+          cat > expected << EOF
+          attributeTypes: ( pin-oid NAME 'pin' DESC 'User Defined Attribute' SYNTAX 1.3.6.1.4.1.1466.115.121.1.40 SINGLE-VALUE X-ORIGIN ( 'custom for setpin' 'user defined' ) )
+          EOF
+
+          diff expected actual
+
+          # check pinPerson object class
+          docker exec pki ldapsearch \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 \
+              -b cn=schema \
+              -o ldif_wrap=no \
+              -LLL \
+              objectClasses \
+              | tee output
+
+          sed -n "/^objectClasses:\s*(\s*\S\+\s*NAME\s*'pinPerson'/p" output > actual
+
+          cat > expected << EOF
+          objectClasses: ( 2.16.840.1.117370.999.1.2.10 NAME 'pinPerson' DESC 'User Defined ObjectClass' SUP top STRUCTURAL MAY ( aci $ pin ) X-ORIGIN 'user defined' )
+          EOF
+
+          diff expected actual
+
+      - name: Check PIN manager
+        run: |
+          docker exec pki ldapsearch \
+              -H ldap://ds.example.com:3389 \
+              -D "cn=Directory Manager" \
+              -w Secret.123 \
+              -b "uid=pinmanager,dc=example,dc=com" \
+              -s base \
+              -t \
+              -o ldif_wrap=no \
+              -LLL \
+              | tee output
+
+          cat > expected << EOF
+          dn: uid=pinmanager,dc=example,dc=com
+          objectClass: person
+          objectClass: organizationalPerson
+          objectClass: inetOrgPerson
+          objectClass: top
+          uid: pinmanager
+          cn: PIN Manager
+          sn: Manager
+          userPassword:: XXXXX
+          EOF
+
+          # normalize output
+          sed \
+              -e '/^$/d' \
+              -e 's/^\(userPassword\):: .*$/\1:: XXXXX/' \
+              output > actual
+
+          diff expected actual
+
+      - name: Check PIN access control
+        run: |
           docker exec pki ldapsearch \
               -H ldap://ds.example.com:3389 \
               -D "cn=Directory Manager" \
@@ -131,7 +249,8 @@ jobs:
               -t \
               -o ldif_wrap=no \
               -LLL \
-              aci | tee output
+              aci \
+              | tee output
 
           # there should be 2 old ACI attrs and 2 new ones
           cat > expected << EOF
@@ -142,6 +261,7 @@ jobs:
           EOF
 
           grep '^aci:' output > actual
+
           diff expected actual
 
       - name: Generate user PINs
@@ -176,21 +296,22 @@ jobs:
               -D pki_ds_url=ldap://ds.example.com:3389 \
               -v
 
-      - name: Configure caDirPinUserCert profile
+      - name: Configure PinDirEnrollment
         run: |
-          # configure PIN-based authentication
           docker exec pki pki-server ca-config-set auths.instance.PinDirEnrollment.pluginName UidPwdPinDirAuth
           docker exec pki pki-server ca-config-set auths.instance.PinDirEnrollment.ldap.basedn ou=people,dc=example,dc=com
           docker exec pki pki-server ca-config-set auths.instance.PinDirEnrollment.ldap.ldapauth.authtype BasicAuth
           docker exec pki pki-server ca-config-set auths.instance.PinDirEnrollment.ldap.ldapconn.host ds.example.com
           docker exec pki pki-server ca-config-set auths.instance.PinDirEnrollment.ldap.ldapconn.port 3389
 
-          # enable caDirPinUserCert profile
+      - name: Enable caDirPinUserCert profile
+        run: |
           docker exec pki sed -i \
               -e "s/^\(enable\)=.*/\1=true/" \
               /var/lib/pki/pki-tomcat/ca/profiles/ca/caDirPinUserCert.cfg
 
-          # restart CA subsystem
+      - name: Restart CA subsystem
+        run: |
           docker exec pki pki-server ca-redeploy --wait
 
       - name: Check CA admin
@@ -240,6 +361,7 @@ jobs:
           diff expected actual
 
       - name: Check enrollment using XML
+        if: ${{ fromJSON(env.FEDORA_VERSION) < 45 }}
         run: |
           PIN=$(sed -En 'N; s/^dn:uid=testuser2,.*\npin:(.*)$/\1/p; D' setpin.out)
           echo "PIN: $PIN"
@@ -249,13 +371,13 @@ jobs:
               --subject "UID=testuser2" \
               --csr $SHARED/testuser2.csr
 
-          # retrieve request template
+          # retrieve request template using REST API v1
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certrequests/profiles/caDirPinUserCert \
+              https://pki.example.com:8443/ca/v1/certrequests/profiles/caDirPinUserCert \
               | xmllint --format - \
               | tee testuser2-request.xml
 
@@ -291,7 +413,7 @@ jobs:
 
           cat testuser2-request.xml
 
-          # submit request
+          # submit request using REST API v1
           docker exec pki curl \
               -k \
               -s \
@@ -299,18 +421,18 @@ jobs:
               -d @$SHARED/testuser2-request.xml \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certrequests \
+              https://pki.example.com:8443/ca/v1/certrequests \
               | xmllint --format - \
               | tee testuser2-response.xml
           CERT_ID=$(xmlstarlet sel -t -v '/CertRequestInfos/CertRequestInfo/certID' testuser2-response.xml)
 
-          # retrieve cert
+          # retrieve cert using REST API v1
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/xml" \
               -H "Accept: application/xml" \
-              https://pki.example.com:8443/ca/rest/certs/$CERT_ID \
+              https://pki.example.com:8443/ca/v1/certs/$CERT_ID \
               | xmllint --format - \
               | tee testuser2-cert.xml
 
@@ -340,13 +462,13 @@ jobs:
               --subject "UID=testuser3" \
               --csr $SHARED/testuser3.csr
 
-          # retrieve request template
+          # retrieve request template using REST API v2
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certrequests/profiles/caDirPinUserCert \
+              https://pki.example.com:8443/ca/v2/certrequests/profiles/caDirPinUserCert \
               | python -m json.tool \
               | tee testuser3-request.json
 
@@ -367,12 +489,12 @@ jobs:
               testuser3-request.json | sponge testuser3-request.json
 
           # insert CSR
-          jq --rawfile cert_request testuser2.csr '( .Input[].Attribute[] | select(.name=="cert_request") ).Value |= $cert_request' \
+          jq --rawfile cert_request testuser3.csr '( .Input[].Attribute[] | select(.name=="cert_request") ).Value |= $cert_request' \
               testuser3-request.json | sponge testuser3-request.json
 
           cat testuser3-request.json
 
-          # submit request
+          # submit request using REST API v2
           docker exec pki curl \
               -k \
               -s \
@@ -380,18 +502,18 @@ jobs:
               -d @$SHARED/testuser3-request.json \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certrequests \
+              https://pki.example.com:8443/ca/v2/certrequests \
               | python -m json.tool \
               | tee testuser3-response.json
           CERT_ID=$(jq -j '.entries[].certId' testuser3-response.json)
 
-          # retrieve cert
+          # retrieve cert using REST API v2
           docker exec pki curl \
               -k \
               -s \
               -H "Content-Type: application/json" \
               -H "Accept: application/json" \
-              https://pki.example.com:8443/ca/rest/certs/$CERT_ID \
+              https://pki.example.com:8443/ca/v2/certs/$CERT_ID \
               | python -m json.tool \
               | tee testuser3-cert.json
           jq -j '.Encoded' testuser3-cert.json | tee testuser3.crt
