@@ -7,6 +7,10 @@ Follow this process to install a CA subsystem with a self-signed CA signing cert
 
 Prior to installation, ensure that the xref:../others/installation-prerequisites.adoc[Installation Prerequisites] are configured.
 
+To use the Kryoptic software token as the HSM, configure it first as described in
+xref:../others/configuring-kryoptic-hsm.adoc[Configuring Kryoptic as an HSM],
+and leave out `pki_hsm_libfile` and `pki_hsm_modulename`.
+
 == Installing a CA subsystem 
 
 . Prepare a file, for example `ca.cfg`, that contains the deployment configuration:

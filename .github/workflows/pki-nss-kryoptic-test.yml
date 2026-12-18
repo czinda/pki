@@ -79,7 +79,7 @@ jobs:
           echo "Secret.HSM" > password.hsm
 
           # configure token
-          docker exec pki mkdir -p /root/.config/kryoptic
+          docker exec pki mkdir -p -m 700 /root/.config/kryoptic
           docker exec -i pki tee /root/.config/kryoptic/token.conf << EOF
           [[slots]]
           slot = 1

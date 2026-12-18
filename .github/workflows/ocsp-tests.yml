@@ -58,6 +58,11 @@ jobs:
     needs: build
     uses: ./.github/workflows/ocsp-hsm-test.yml
 
+  ocsp-kryoptic-test:
+    name: OCSP with Kryoptic
+    needs: build
+    uses: ./.github/workflows/ocsp-kryoptic-test.yml
+
   ocsp-crl-ldap-self-verification-test:
     name: OCSP with self certificate verification test
     needs: build

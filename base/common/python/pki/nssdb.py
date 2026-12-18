@@ -312,13 +312,24 @@ class NSSDatabase:
 
         logger.debug('Command: %s', ' '.join(cmd))
 
-        if runas and self.user is not None:
+        env = None
+
+        # only root can switch users with runuser, other users
+        # run the command as themselves
+        if runas and self.user is not None and os.geteuid() == 0:
 
             current_user = pwd.getpwuid(os.getuid()).pw_name
 
             # switch to NSS database owner if different from current user
             if current_user != self.user:
                 cmd = ['runuser', '-u', self.user, '--'] + cmd
+
+                # runuser keeps the caller's environment except HOME and a
+                # few others, so drop XDG_CONFIG_HOME to let per-user HSM
+                # tokens (e.g. Kryoptic) find the owner's configuration
+                if 'XDG_CONFIG_HOME' in os.environ:
+                    env = os.environ.copy()
+                    del env['XDG_CONFIG_HOME']
 
         if capture_output:
             stdout = subprocess.PIPE
@@ -334,7 +345,8 @@ class NSSDatabase:
             stdout=stdout,
             stderr=stderr,
             check=check,
-            universal_newlines=text)
+            universal_newlines=text,
+            env=env)
 
         return result
 
@@ -636,7 +648,10 @@ class NSSDatabase:
         elif logger.isEnabledFor(logging.INFO):
             cmd.append('--verbose')
 
-        result = self.run(cmd, stdout=subprocess.PIPE, check=True, text=True)
+        # run as NSS database owner so the command can access
+        # per-user HSM tokens (e.g. Kryoptic)
+        result = self.run(cmd, stdout=subprocess.PIPE, check=True, text=True,
+                          runas=True)
 
         return json.loads(result.stdout)
 
@@ -2007,7 +2022,9 @@ class NSSDatabase:
 
             cmd.extend(['-n', fullname])
 
-            result = self.run(cmd, capture_output=True)
+            # run as NSS database owner so the command can access
+            # per-user HSM tokens (e.g. Kryoptic)
+            result = self.run(cmd, capture_output=True, runas=True)
 
             output = result.stdout.decode('ascii')
             error = result.stderr
@@ -2276,9 +2293,6 @@ class NSSDatabase:
             if include_chain:
                 cmd.extend(['--with-chain'])
 
-            if output_file:
-                cmd.extend(['--output-file', output_file])
-
             if output_format:
                 cmd.extend(['--format', output_format])
 
@@ -2295,7 +2309,18 @@ class NSSDatabase:
 
             cmd.append(fullname)
 
-            self.run(cmd, check=True)
+            # run as NSS database owner so the command can access
+            # per-user HSM tokens (e.g. Kryoptic), but write the output
+            # file as the current user to avoid file permission issues
+            result = self.run(
+                cmd,
+                stdout=subprocess.PIPE if output_file else None,
+                check=True,
+                runas=True)
+
+            if output_file:
+                with open(output_file, 'wb') as f:
+                    f.write(result.stdout)
 
         finally:
             shutil.rmtree(tmpdir)
@@ -2707,7 +2732,9 @@ class NSSDatabase:
 
         cmd.append(nickname)
 
-        result = self.run(cmd, stdout=subprocess.PIPE, check=True)
+        # run as NSS database owner so the command can access
+        # per-user HSM tokens (e.g. Kryoptic)
+        result = self.run(cmd, stdout=subprocess.PIPE, check=True, runas=True)
 
         return result.stdout.decode('utf-8')
 

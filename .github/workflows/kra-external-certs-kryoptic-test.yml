@@ -93,7 +93,7 @@ jobs:
 
           # configure token
           docker exec ca runuser -u pkiuser -- \
-              mkdir -p /home/pkiuser/.config/kryoptic
+              mkdir -p -m 700 /home/pkiuser/.config/kryoptic
 
           docker exec -i ca runuser -u pkiuser -- \
               tee /home/pkiuser/.config/kryoptic/token.conf << EOF
@@ -127,6 +127,17 @@ jobs:
               --so-pin $(cat password.hsm) \
               --pin $(cat password.hsm) \
               --init-pin
+
+          # restrict token files to the PKI server user
+          docker exec ca runuser -u pkiuser -- \
+              chmod 700 /home/pkiuser/.config/kryoptic
+          docker exec ca runuser -u pkiuser -- \
+              find /home/pkiuser/.config/kryoptic -type f -exec chmod 600 {} +
+
+          # token files should be owned by pkiuser and not accessible by others
+          docker exec ca find /home/pkiuser/.config/kryoptic \
+              ! -user pkiuser -o -perm /077 | tee output
+          diff /dev/null output
 
           # check with OpenSC
           docker exec ca runuser -u pkiuser -- \
@@ -271,7 +282,7 @@ jobs:
 
           # configure token
           docker exec kra runuser -u pkiuser -- \
-              mkdir -p /home/pkiuser/.config/kryoptic
+              mkdir -p -m 700 /home/pkiuser/.config/kryoptic
 
           docker exec -i kra runuser -u pkiuser -- \
               tee /home/pkiuser/.config/kryoptic/token.conf << EOF
@@ -305,6 +316,17 @@ jobs:
               --so-pin $(cat password.hsm) \
               --pin $(cat password.hsm) \
               --init-pin
+
+          # restrict token files to the PKI server user
+          docker exec kra runuser -u pkiuser -- \
+              chmod 700 /home/pkiuser/.config/kryoptic
+          docker exec kra runuser -u pkiuser -- \
+              find /home/pkiuser/.config/kryoptic -type f -exec chmod 600 {} +
+
+          # token files should be owned by pkiuser and not accessible by others
+          docker exec kra find /home/pkiuser/.config/kryoptic \
+              ! -user pkiuser -o -perm /077 | tee output
+          diff /dev/null output
 
           # check with OpenSC
           docker exec kra runuser -u pkiuser -- \
